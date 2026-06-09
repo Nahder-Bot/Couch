@@ -3462,7 +3462,7 @@ window.handleSigninEmail = async function() {
   if (!email || !email.includes('@')) { flashToast('Enter a valid email', { kind: 'warn' }); return; }
   try {
     await sendEmailLink(email);
-    flashToast('Sign-in link sent — check your inbox.', { kind: 'success' });
+    flashToast('Sign-in link sent — check your inbox, and your spam folder if it’s not there.', { kind: 'success', duration: 5000 });
     haptic('success');
   } catch(e) {
     console.error('[signin][email]', e);
