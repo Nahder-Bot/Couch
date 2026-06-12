@@ -95,12 +95,33 @@ export async function signInWithApple() {
 // ===== Email link (passwordless magic link) =====
 
 export async function sendEmailLink(email) {
-  const actionCodeSettings = {
-    url: window.location.origin + window.location.pathname,
-    handleCodeInApp: true
-  };
-  await sendSignInLinkToEmail(auth, email, actionCodeSettings);
-  // Stash the email so completeEmailLinkIfPresent can retrieve it
+  // Try the branded magic-link CF first (link host = couchtonight.app, From = "Couch").
+  // The CF URL contains "queuenight" but it is an INTERNAL API endpoint — allowed by the
+  // customer-visible hard rule; only user-FACING surfaces must avoid the name.
+  let sentViaCF = false;
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 10000); // 10s timeout
+    const res = await fetch('https://us-central1-queuenight-84044.cloudfunctions.net/sendMagicLink', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+      signal: ctrl.signal
+    });
+    clearTimeout(t);
+    if (res.ok) sentViaCF = true;
+  } catch (e) {
+    // network error / abort / timeout — fall through to Firebase fallback
+  }
+  if (!sentViaCF) {
+    // Fallback: the original Firebase passwordless sender so sign-in NEVER breaks.
+    const actionCodeSettings = {
+      url: window.location.origin + window.location.pathname,
+      handleCodeInApp: true
+    };
+    await sendSignInLinkToEmail(auth, email, actionCodeSettings);
+  }
+  // Stash the email so completeEmailLinkIfPresent can retrieve it (BOTH paths need this).
   try { localStorage.setItem('qn_email_for_link', email); } catch(e) {}
 }
 
