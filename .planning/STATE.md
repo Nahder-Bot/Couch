@@ -33,9 +33,17 @@ Plan: 10 of 10 (ALL SHIPPED. Plan 16-10 SHIPPED 2026-05-28 — Wave 9 close-out 
 
 **Pre-Phase-16 resume notes (deferred until after launch):** (1) **Phase 17 iOS — Build 104 live + Apple Sign-In E2E verified end-to-end on device (TD-12 CLOSED 2026-05-26).** Next user-side steps, no Claude blocker: (a) future iOS builds — just trigger from `https://codemagic.io/app/6a0be6b449b599e9a8783806` or push to couch-ios main; (b) when external testers wanted, fill Beta App Information + Beta App Review Information in ASC TestFlight tab then flip `submit_to_testflight: true` in couch-ios codemagic.yaml; (c) final App Store launch = `Add for Review` in ASC (separate from TestFlight). Full detail in `~/claude-projects/couch-ios/CONTINUE_HERE.md`. (2) **17-NAV HUMAN-VERIFY** — real-iPhone Mobile Safari spot-check of 7 surfaces: title detail X / mood-filter X / watchparty creation X / intent-RSVP X / family-roster X (group-switcher) / subprofile X / deep-link recovery (`?invite=EXPIRED-TOKEN` → signin screen). Resume signal: `nav verified`. (3) **31-HUMAN-UAT.md device verification** — 7 scripts in `.planning/phases/31-marketing-refresh/31-HUMAN-UAT.md`. Resume signal: `uat passed` → `/gsd-verify-work 31`. (4) Real-device UAT backlog for Phase 28 + Phases 24/26/27/30 (~43 scripts total) → `/gsd-verify-work` per phase as you have time. (5) Phase 15.3 / 16 — scoped, awaiting kickoff.
 
-**Last Activity:** 2026-05-28
+**Last Activity:** 2026-06-12 - Completed quick task 260611-wb2: branded magic-link emails via sendMagicLink CF + Resend (killed last user-visible queuenight leak; verified 6/6)
 
-**Prior Last Activity:** 2026-05-14 — Phase 17 / Plan NAV (Nav-affordance audit + fix) shipped `couch-vnav-affordances`. 4 tasks complete: 17-NAV-01 audit (53 surfaces, 35 NEEDS-X, .modal-close collision identified); 17-NAV-02 chrome (23 static modals + 6 JS-rendered modals via .modal-x-btn class + .back-link CSS + global data-action click delegate); 17-NAV-03 deep-link audit (call order verified, 2 dead-end escape routes added to invite-redeem + invite-expired screens); 17-NAV-04 deploy+verify (Playwright: 23 close buttons, 2 back buttons, 44px touch targets, deep-link recovery to signin confirmed). 5 commits: 2ca71fe / 7cc9b6a / 37d0414 / 54f368f / 0723138. HUMAN-VERIFY pending — resume signal `nav verified`.
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Status | Directory |
+|---|-------------|------|--------|--------|-----------|
+| 260611-wb2 | Branded magic-link emails via sendMagicLink CF + Resend (kill queuenight link host) | 2026-06-12 | 982085b (queuenight) + 63d91a5, a2a73d4 (couch) | Verified | [260611-wb2](./quick/260611-wb2-branded-magic-link-emails-via-sendmagicl/) |
+
+**Prior Last Activity:** 2026-05-28 — Phase 16 close-out (see Most recent close-out below)
+
+**Earlier Prior Last Activity:** 2026-05-14 — Phase 17 / Plan NAV (Nav-affordance audit + fix) shipped `couch-vnav-affordances`. 4 tasks complete: 17-NAV-01 audit (53 surfaces, 35 NEEDS-X, .modal-close collision identified); 17-NAV-02 chrome (23 static modals + 6 JS-rendered modals via .modal-x-btn class + .back-link CSS + global data-action click delegate); 17-NAV-03 deep-link audit (call order verified, 2 dead-end escape routes added to invite-redeem + invite-expired screens); 17-NAV-04 deploy+verify (Playwright: 23 close buttons, 2 back buttons, 44px touch targets, deep-link recovery to signin confirmed). 5 commits: 2ca71fe / 7cc9b6a / 37d0414 / 54f368f / 0723138. HUMAN-VERIFY pending — resume signal `nav verified`.
 
 **Earlier Last Activity:** 2026-05-13 — Phase 31 (Marketing refresh) close-out complete. Plan 31-04 shipped `couch-v48-marketing-refresh` to couchtonight.app (5/5 post-deploy curl checks PASS; D-20 single-repo enforced). Resume signal: `uat passed` → `/gsd-verify-work 31`.
 
