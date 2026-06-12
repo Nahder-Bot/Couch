@@ -66,11 +66,24 @@ function isoDate(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
+// TheSportsDB timestamps are UTC but zone-less ("2026-06-14T00:30:00") —
+// Date.parse treats zone-less date-times as LOCAL, shifting every game time
+// by the user's UTC offset (an 8:30 PM ET tip-off rendered as 12:30 AM).
+// Append Z unless the string already carries a zone designator.
+function parseTsdUtc(s) {
+  if (!s) return null;
+  let t = String(s).trim().replace(' ', 'T');
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(t)) t += 'Z';
+  const ms = Date.parse(t);
+  return isNaN(ms) ? null : ms;
+}
+
 // Normalize a TheSportsDB event into Couch's canonical Game shape.
 // Compatible with parseEspnEvent shape so existing UI render code works unchanged.
 export function normalizeTsdEvent(ev, leagueKey) {
   if (!ev) return null;
-  const startMs = ev.strTimestamp ? Date.parse(ev.strTimestamp) : null;
+  const startMs = parseTsdUtc(ev.strTimestamp)
+    ?? (ev.dateEvent && ev.strTime ? parseTsdUtc(ev.dateEvent + 'T' + ev.strTime) : null);
   const stateRaw = (ev.strStatus || '').toLowerCase().trim();
   let isLive = false, isFinal = false, isScheduled = true;
   if (stateRaw.indexOf('progress') !== -1 || stateRaw.indexOf('live') !== -1 || stateRaw === 'in play' || stateRaw === '1h' || stateRaw === '2h' || stateRaw === 'ht') {
