@@ -40,6 +40,7 @@ Plan: 10 of 10 (ALL SHIPPED. Plan 16-10 SHIPPED 2026-05-28 — Wave 9 close-out 
 | # | Description | Date | Commit | Status | Directory |
 |---|-------------|------|--------|--------|-----------|
 | 260611-wb2 | Branded magic-link emails via sendMagicLink CF + Resend (kill queuenight link host) | 2026-06-12 | 982085b (queuenight) + 63d91a5, a2a73d4 (couch) | Verified | [260611-wb2](./quick/260611-wb2-branded-magic-link-emails-via-sendmagicl/) |
+| 260612-fast | Sports game times UTC parse fix (TheSportsDB zone-less strTimestamp read as local — Knicks 8:30PM ET showed 12:30AM) | 2026-06-12 | e7a56b9 + 505bd59 (couch); cache couch-v16.15-sports-utc-fix | Verified live | inline (/gsd-fast) |
 
 **Prior Last Activity:** 2026-05-28 — Phase 16 close-out (see Most recent close-out below)
 
