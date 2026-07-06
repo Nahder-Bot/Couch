@@ -4,7 +4,7 @@ import { pickDailyRows, isInSeasonalWindow } from './discovery-engine.js';
 import { state, membersRef, titlesRef, familyDocRef, vetoHistoryRef, vetoHistoryDoc } from './state.js';
 import { escapeHtml, haptic, flashToast, skDiscoverRow, skTitleList, POSTER_COLORS, colorFor, posterStyle, posterFallbackLetter, writeAttribution, showTooltipAt, hideTooltip, promptInDom } from './utils.js';
 import { twemojiImg } from './twemoji.js';
-import { LEAGUES as SPORTS_FEED_LEAGUES, fetchSchedule as feedFetchSchedule, fetchScore as feedFetchScore, leagueKeys as feedLeagueKeys, leagueLabel as feedLeagueLabel, leagueEmoji as feedLeagueEmoji } from './sports-feed.js';
+import { LEAGUES as SPORTS_FEED_LEAGUES, fetchSchedule as feedFetchSchedule, fetchScore as feedFetchScore, leagueKeys as feedLeagueKeys, leagueLabel as feedLeagueLabel, leagueEmoji as feedLeagueEmoji, isTournamentActive as feedIsTournamentActive, stageLabel as feedStageLabel } from './sports-feed.js';
 // Phase 28 / Plan 28-05 — Pick'em pure helpers (slate grouping, scoring, validation,
 // season summaries, comparator, frozen pickType-by-league map, T-15min reminder offset).
 import {
@@ -11118,27 +11118,31 @@ window.closeWatchpartyStart = function() {
 
 // === Sports watchparties (Phase 22 — TheSportsDB swap) ===
 // Picker delegates to js/sports-feed.js (TheSportsDB + BALLDONTLIE-supplement abstraction).
-// 16-league catalog: NBA / NFL / MLB / NHL / WNBA / NCAAF / NCAAB / EPL / La Liga /
-// Bundesliga / Serie A / Ligue 1 / UCL / MLS / F1 / UFC. League tabs render dynamically
-// from feedLeagueKeys() so adding a league = single line in sports-feed.js LEAGUES map.
+// 17-league catalog (16 year-round + FIFA World Cup tournament league; active
+// tournament pins first + becomes the default tab via isTournamentActive).
+// League tabs render dynamically from feedLeagueKeys() so adding a league =
+// single line in sports-feed.js LEAGUES map.
 // Legacy ESPN scrape removed (App Store §2.3 / §5.1.5 risk per Phase 11 RESEARCH §4).
 const SPORTS_LEAGUES = SPORTS_FEED_LEAGUES;
 let sportsCurrentLeague = 'nba';
 
 window.openSportsPicker = function() {
   document.getElementById('sports-picker-bg').classList.add('on');
-  sportsCurrentLeague = 'nba';
+  // World Cup 2026: while the tournament runs, it's the default tab; reverts
+  // to NBA automatically after the final (sports-feed isTournamentActive).
+  const defaultLeague = feedIsTournamentActive('worldcup') ? 'worldcup' : 'nba';
+  sportsCurrentLeague = defaultLeague;
   // Dynamically render league tabs from the sports-feed catalog (Phase 22).
   const tabsEl = document.getElementById('sports-league-tabs');
   if (tabsEl) {
     tabsEl.innerHTML = feedLeagueKeys().map(function(k) {
       const lg = SPORTS_FEED_LEAGUES[k];
-      const SHORT_LABELS = { epl:'EPL', laliga:'La Liga', bundesliga:'Bundesliga', seriea:'Serie A', ligue1:'Ligue 1', ucl:'UCL', mls:'MLS', ncaaf:'CFB', ncaab:'CBB', wnba:'WNBA', f1:'F1', ufc:'UFC' };
+      const SHORT_LABELS = { epl:'EPL', laliga:'La Liga', bundesliga:'Bundesliga', seriea:'Serie A', ligue1:'Ligue 1', ucl:'UCL', mls:'MLS', ncaaf:'CFB', ncaab:'CBB', wnba:'WNBA', f1:'F1', ufc:'UFC', worldcup:'\u{1F3C6} World Cup' };
       const shortLabel = SHORT_LABELS[k] || (lg && lg.label) || k.toUpperCase();
-      return '<button class="sports-league-tab' + (k === 'nba' ? ' on' : '') + '" data-league="' + k + '" onclick="selectSportsLeague(\'' + k + '\')">' + shortLabel + '</button>';
+      return '<button class="sports-league-tab' + (k === defaultLeague ? ' on' : '') + '" data-league="' + k + '" onclick="selectSportsLeague(\'' + k + '\')">' + shortLabel + '</button>';
     }).join('');
   }
-  loadSportsGames('nba');
+  loadSportsGames(defaultLeague);
 };
 window.closeSportsPicker = function() {
   document.getElementById('sports-picker-bg').classList.remove('on');
@@ -11188,6 +11192,10 @@ function renderSportsGames(rawGames) {
   }
   listEl.innerHTML = games.map(g => {
     const when = formatSportsEventTime(g.startTime);
+    // Tournament stage prefix — "Quarterfinal · Thu 3:00 PM". Null for
+    // non-tournament leagues (stageLabel league guard).
+    const stage = feedStageLabel(g);
+    const whenLabel = stage ? stage + ' · ' + when : when;
     const livePill = g.isLive ? '<span class="sports-game-live-pill">Live</span>' : '';
     const scoreLine = g.isLive && g.awayScore != null && g.homeScore != null
       ? '<span class="sports-game-score">' + escapeHtml(g.awayScore) + ' - ' + escapeHtml(g.homeScore) + '</span>'
@@ -11199,7 +11207,7 @@ function renderSportsGames(rawGames) {
            '" onclick="scheduleSportsWatchparty(\'' + escapeHtml(g.id) + '\')">' +
       '<div class="sports-game-matchup">' +
         '<div class="sports-game-teams">' + escapeHtml(g.awayTeam) + '<span class="at">at</span>' + escapeHtml(g.homeTeam) + livePill + '</div>' +
-        '<div class="sports-game-time">' + escapeHtml(when) + broadcastPill + '</div>' +
+        '<div class="sports-game-time">' + escapeHtml(whenLabel) + broadcastPill + '</div>' +
       '</div>' +
       scoreLine +
       '<div class="sports-game-chev">\u203a</div>' +
@@ -20348,8 +20356,9 @@ window.openPickemSurface = async function() {
   if (!state.familyCode) return;
   if (typeof window.showScreen === 'function') window.showScreen('pickem');
   const dayWindow = pickemTodayUtcDateString();
-  // PICKEM_LEAGUES literal — UFC excluded.
-  const PICKEM_LEAGUES = leagueKeys.filter(k => k !== 'ufc');
+  // PICKEM_LEAGUES literal — UFC excluded; worldcup excluded (knockout
+  // draw/AET/pens scoring semantics untested — declined scope 2026-07-06).
+  const PICKEM_LEAGUES = leagueKeys.filter(k => k !== 'ufc' && k !== 'worldcup');
 
   // Fetch schedules in parallel; cache on state.pickemSchedulesByLeague.
   const fetches = PICKEM_LEAGUES.map(async function(lk) {
