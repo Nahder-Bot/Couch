@@ -96,6 +96,25 @@ function leagueKeys(nowMs) {
   return base;
 }
 
+// ---- Mirror of stageLabel (must match sports-feed.js) ----
+const STAGE_ROUND_LABELS = {
+  '1': 'Group stage', '2': 'Group stage', '3': 'Group stage',
+  '32': 'Round of 32', '16': 'Round of 16', '125': 'Quarterfinal',
+  '150': 'Semifinal', '160': 'Third place', '200': 'Final', '500': 'Final'
+};
+function stageLabel(game) {
+  if (!game || !LEAGUES[game.league] || !LEAGUES[game.league].tournament) return null;
+  if (game.round && STAGE_ROUND_LABELS[game.round]) return STAGE_ROUND_LABELS[game.round];
+  if (game.startTime) {
+    const d = new Date(game.startTime);
+    const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    if (iso === '2026-07-14' || iso === '2026-07-15') return 'Semifinal';
+    if (iso === '2026-07-18') return 'Third place';
+    if (iso === '2026-07-19') return 'Final';
+  }
+  return null;
+}
+
 // ---- Test harness ----
 let passed = 0, failed = 0;
 function check(label, actual, expected) {
@@ -241,6 +260,20 @@ check('H9 active → 17 keys', leagueKeys(DURING).length, 17);
 check('H10 inactive → worldcup after mls', leagueKeys(AFTER)[leagueKeys(AFTER).indexOf('mls') + 1], 'worldcup');
 check('H11 inactive → nba first', leagueKeys(AFTER)[0], 'nba');
 
+console.log('\n-- Scenario I: stageLabel ---');
+function wcGame(over) { return Object.assign({ league: 'worldcup', round: null, startTime: null }, over); }
+check('I1 group stage from round 1', stageLabel(wcGame({ round: '1' })), 'Group stage');
+check('I2 R32 from round 32', stageLabel(wcGame({ round: '32' })), 'Round of 32');
+check('I3 R16 from round 16', stageLabel(wcGame({ round: '16' })), 'Round of 16');
+check('I4 QF from round 125', stageLabel(wcGame({ round: '125' })), 'Quarterfinal');
+check('I5 SF from round 150', stageLabel(wcGame({ round: '150' })), 'Semifinal');
+check('I6 Final from round 200', stageLabel(wcGame({ round: '200' })), 'Final');
+check('I7 date fallback: Jul 14 kickoff → Semifinal', stageLabel(wcGame({ round: '999', startTime: Date.parse('2026-07-14T19:00:00') })), 'Semifinal');
+check('I8 date fallback: Jul 19 kickoff → Final', stageLabel(wcGame({ round: null, startTime: Date.parse('2026-07-19T19:00:00') })), 'Final');
+check('I9 EPL matchday 16 is NOT Round of 16 (league guard)', stageLabel({ league: 'epl', round: '16', startTime: Date.parse('2026-07-06T19:00:00') }), null);
+check('I10 unknown round + non-knockout date → null', stageLabel(wcGame({ round: '999', startTime: Date.parse('2026-07-06T19:00:00') })), null);
+check('I11 null game → null', stageLabel(null), null);
+
 console.log('\n-- Scenario S: source sentinels (js/sports-feed.js) ---');
 const fs = require('fs');
 const path = require('path');
@@ -248,6 +281,8 @@ const feedSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'sports-feed.js
 checkPartial('S1 source has worldcup league id 4429', feedSrc, s => s.includes('worldcup') && s.includes('4429'));
 checkPartial('S2 source has tournament window dates', feedSrc, s => s.includes("start: '2026-06-11'") && s.includes("end: '2026-07-19'"));
 checkPartial('S3 source exports isTournamentActive', feedSrc, s => s.includes('export function isTournamentActive'));
+checkPartial('S4 source exports stageLabel', feedSrc, s => s.includes('export function stageLabel'));
+checkPartial('S5 fetchSchedule has tournament window extension', feedSrc, s => s.includes('Math.min(16,'));
 
 // ---- Results ----
 console.log('\n=== Results: ' + passed + ' passed, ' + failed + ' failed ===');
