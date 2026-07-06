@@ -283,6 +283,11 @@ checkPartial('S2 source has tournament window dates', feedSrc, s => s.includes("
 checkPartial('S3 source exports isTournamentActive', feedSrc, s => s.includes('export function isTournamentActive'));
 checkPartial('S4 source exports stageLabel', feedSrc, s => s.includes('export function stageLabel'));
 checkPartial('S5 fetchSchedule has tournament window extension', feedSrc, s => s.includes('Math.min(16,'));
+const appHtmlSrc = fs.readFileSync(path.join(__dirname, '..', 'app.html'), 'utf8');
+const appJsSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
+checkPartial('S6 app.html live game picker has worldcup league button', appHtmlSrc, s => s.includes('data-league="worldcup"'));
+checkPartial('S7 openGamePicker auto-selects worldcup during tournament', appJsSrc, s => s.includes("loadGamePickerLeague('worldcup')"));
+checkPartial('S8 game picker cards carry stage label', appJsSrc, s => s.includes('kickoffLabel'));
 
 // ---- Results ----
 console.log('\n=== Results: ' + passed + ' passed, ' + failed + ' failed ===');

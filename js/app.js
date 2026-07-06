@@ -11406,6 +11406,12 @@ window.openGamePicker = function() {
   document.querySelectorAll('.game-picker-league-btn').forEach(b => b.classList.remove('on'));
   const listEl = document.getElementById('game-picker-list');
   if (listEl) listEl.innerHTML = '<div class="game-picker-empty"><em>Pick a league to see games.</em></div>';
+  // World Cup 2026 — button only visible while the tournament runs (auto-sunset),
+  // and pre-selected so the picker opens on tonight's matches.
+  const wcBtn = document.querySelector('.game-picker-league-btn[data-league="worldcup"]');
+  const wcActive = feedIsTournamentActive('worldcup');
+  if (wcBtn) wcBtn.style.display = wcActive ? '' : 'none';
+  if (wcActive) loadGamePickerLeague('worldcup');
 };
 
 window.closeGamePicker = function() {
@@ -11433,6 +11439,8 @@ window.loadGamePickerLeague = async function(leagueKey) {
     }
     listEl.innerHTML = games.map(g => {
       const kickoff = g.startTime ? new Date(g.startTime).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+      const stage = feedStageLabel(g);
+      const kickoffLabel = stage ? stage + ' · ' + kickoff : kickoff;
       // Serialize game JSON into data- attribute (safe for onclick passthrough)
       const encoded = encodeURIComponent(JSON.stringify(g));
       return `<div class="game-picker-card" data-id="${escapeHtml(g.id)}" onclick="selectGame('${escapeHtml(g.id)}','${encoded}')">
@@ -11443,7 +11451,7 @@ window.loadGamePickerLeague = async function(leagueKey) {
         <div class="game-picker-team">
           <div class="game-picker-team-name">${escapeHtml(g.homeTeam || 'Home')}</div>
         </div>
-        <div class="game-picker-kickoff">${escapeHtml(kickoff)}</div>
+        <div class="game-picker-kickoff">${escapeHtml(kickoffLabel)}</div>
       </div>`;
     }).join('');
   } catch(e) {
