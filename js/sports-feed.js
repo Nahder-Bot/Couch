@@ -129,6 +129,31 @@ export function normalizeTsdEvent(ev, leagueKey) {
   };
 }
 
+// Human stage label for tournament-league games ("Quarterfinal", "Final").
+// Returns null for non-tournament leagues — guard matters: EPL matchday
+// intRound '16' must NOT render as "Round of 16".
+// Round codes 1/32/16/125 verified live 2026-07-06; 150/160/200/500 are
+// TheSportsDB conventional knockout codes (SF/3rd/Final events don't exist
+// upstream until matchups are known). Date-window fallback covers the 2026
+// knockout calendar if those codes turn out different.
+const STAGE_ROUND_LABELS = {
+  '1': 'Group stage', '2': 'Group stage', '3': 'Group stage',
+  '32': 'Round of 32', '16': 'Round of 16', '125': 'Quarterfinal',
+  '150': 'Semifinal', '160': 'Third place', '200': 'Final', '500': 'Final'
+};
+export function stageLabel(game) {
+  if (!game || !LEAGUES[game.league] || !LEAGUES[game.league].tournament) return null;
+  if (game.round && STAGE_ROUND_LABELS[game.round]) return STAGE_ROUND_LABELS[game.round];
+  if (game.startTime) {
+    const d = new Date(game.startTime);
+    const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    if (iso === '2026-07-14' || iso === '2026-07-15') return 'Semifinal';
+    if (iso === '2026-07-18') return 'Third place';
+    if (iso === '2026-07-19') return 'Final';
+  }
+  return null;
+}
+
 // Fetch the next N days of schedule for a league.
 // Returns array of normalized Game objects sorted by startTime ascending.
 // daysAhead defaults to 7 (matches existing ESPN behavior).
@@ -136,6 +161,14 @@ export async function fetchSchedule(leagueKey, daysAhead) {
   if (typeof daysAhead !== 'number') daysAhead = 7;
   const league = LEAGUES[leagueKey];
   if (!league) return [];
+  // Active tournament: extend the lookahead to cover through the tournament's
+  // last day (callers pass 7; the World Cup final may be up to 14 days out).
+  // Cap at 16 to bound eventsday.php request fan-out.
+  if (league.tournament && isTournamentActive(leagueKey)) {
+    const endDay = new Date(league.tournament.end + 'T23:59:59.999');
+    const daysToEnd = Math.ceil((endDay.getTime() - Date.now()) / 86400000);
+    daysAhead = Math.min(16, Math.max(daysAhead, daysToEnd));
+  }
   const cacheKey = leagueKey + '-' + daysAhead;
   const cached = scheduleCache[cacheKey];
   if (cached && Date.now() - cached.fetchedAt < SCHEDULE_TTL_MS) {
