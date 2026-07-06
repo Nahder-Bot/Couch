@@ -3225,15 +3225,20 @@ const ONTIME_GRACE_MS = 60 * 1000;
 
 // Phase 7 Plan 08: effective-start anchor resolution. Four cascading cases:
 //   1. Explicit override (participant.effectiveStartAt set) — user claimed on-time manually
-//   2. Default on-time inference — joinedAt within grace of startAt → anchor to startAt
-//   3b. Game-mode kickoff auto-start — past kickoff, in, not late → startAt (2026-07-06)
-//   3. Fallback to startedAt — late joiner with no override, anchored to when they hit Start
+//   2. Default on-time inference — joinedAt within grace of startAt, late-aware for game
+//      wps → anchor to startAt (2026-07-06: excludes late-flagged game participants)
+//   3. Game-mode kickoff auto-start — past kickoff, in, not late → startAt (2026-07-06)
+//   4. Fallback to startedAt — late joiner with no override, anchored to when they hit Start
 // Return null if no timer started yet (caller should treat as 0 elapsed).
 function effectiveStartFor(participant, wp) {
   if (!participant) return null;
   if (typeof participant.effectiveStartAt === 'number') return participant.effectiveStartAt;
+  // Late-flagged game participants skip the on-time-grace anchor too — joinedAt
+  // is stamped at RSVP time, so every pre-kickoff RSVP satisfies the grace
+  // window and would otherwise shadow the "I'll be late" opt-out below.
   if (wp && typeof wp.startAt === 'number' && typeof participant.joinedAt === 'number'
-      && participant.joinedAt <= wp.startAt + ONTIME_GRACE_MS) {
+      && participant.joinedAt <= wp.startAt + ONTIME_GRACE_MS
+      && !(isGameWp(wp) && participant.late)) {
     return wp.startAt;
   }
   // Kickoff auto-start (2026-07-06): game watchparties anchor everyone who's

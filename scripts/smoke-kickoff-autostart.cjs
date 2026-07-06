@@ -27,7 +27,8 @@ function effectiveStartFor(participant, wp, nowMs) {
   const now = nowMs != null ? nowMs : Date.now();
   if (typeof participant.effectiveStartAt === 'number') return participant.effectiveStartAt;
   if (wp && typeof wp.startAt === 'number' && typeof participant.joinedAt === 'number'
-      && participant.joinedAt <= wp.startAt + ONTIME_GRACE_MS) {
+      && participant.joinedAt <= wp.startAt + ONTIME_GRACE_MS
+      && !(isGameWp(wp) && participant.late)) {
     return wp.startAt;
   }
   if (isGameWp(wp) && wp && typeof wp.startAt === 'number' && now >= wp.startAt
@@ -81,6 +82,13 @@ check('B3 no auto for late-flagged (no startedAt)', effectiveStartFor(p({ late: 
 check('B4 auto fires for legacy sportEvent shape', effectiveStartFor(p({}), SPORT_WP, POST), KICKOFF);
 check('B5 auto exactly at kickoff instant', effectiveStartFor(p({}), GAME_WP, KICKOFF), KICKOFF);
 
+console.log('\n-- Scenario D: late flag beats on-time grace (F1 regression) ---');
+check('D1 late + early-RSVP game participant NOT grace-anchored (no tap)', effectiveStartFor({ joinedAt: JOINED_EARLY, late: true }, GAME_WP, POST), null);
+check('D2 late + early-RSVP, after manual tap → own clock', effectiveStartFor({ joinedAt: JOINED_EARLY, late: true, startedAt: POST }, GAME_WP, POST), POST);
+check('D3 early-RSVP not late → still grace-anchored to kickoff', effectiveStartFor({ joinedAt: JOINED_EARLY }, GAME_WP, POST), KICKOFF);
+check('D4 movie early joiner unaffected by late-aware grace (late never set for movies)', effectiveStartFor({ joinedAt: JOINED_EARLY }, MOVIE_WP, POST), KICKOFF);
+check('D5 timerRunning false for late early-RSVP (no tap)', timerRunning({ joinedAt: JOINED_EARLY, late: true }, GAME_WP, POST), false);
+
 console.log('\n-- Scenario C: timerRunning predicate ---');
 check('C1 running: game post-kickoff, no tap', timerRunning(p({}), GAME_WP, POST), true);
 check('C2 not running: game pre-kickoff', timerRunning(p({}), GAME_WP, PRE), false);
@@ -107,6 +115,7 @@ sentinel('S6 Running late chip label present', appJs.includes("'Running late'"))
 sentinel('S7 game lobby auto-start copy present', appJs.includes('Your timer starts automatically at kickoff'));
 sentinel('S8 late toggle button wired', appJs.includes("toggleRunningLate('${wp.id}')"));
 sentinel('S9 no raw startedAt gate left at reaction site', !appJs.includes("if (!mine || !mine.startedAt) { alert('Start your timer first.'); return; }"));
+sentinel('S10 grace case is late-aware for game wps', appJs.includes('!(isGameWp(wp) && participant.late)'));
 
 console.log('\n=== Results: ' + passed + ' passed, ' + failed + ' failed ===');
 if (failed > 0) { console.log('SOME TESTS FAILED'); process.exit(1); }
