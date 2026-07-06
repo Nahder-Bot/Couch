@@ -3210,6 +3210,12 @@ function myParticipation(wp) {
   if (!wp || !state.me) return null;
   return (wp.participants || {})[state.me.id] || null;
 }
+// Kickoff auto-start (2026-07-06) — a game watchparty is a shared broadcast
+// clock. isGameWp mirrors the Game Mode idiom used at the score-strip site.
+function isGameWp(wp) {
+  return !!(wp && (wp.mode === 'game' || wp.sportEvent));
+}
+
 // Phase 7 Plan 08 (Issue #4): on-time inference + manual override for elapsed-time anchor.
 // Grace window accommodates "I tapped Join ~30s after startAt because of network latency" —
 // these users are still effectively on-time and should anchor to startAt, not joinedAt.
@@ -3217,9 +3223,10 @@ function myParticipation(wp) {
 // (someone 90s late gets treated as on-time, which surprises them)". Revisit if UAT feel wrong.
 const ONTIME_GRACE_MS = 60 * 1000;
 
-// Phase 7 Plan 08: effective-start anchor resolution. Three cascading cases:
+// Phase 7 Plan 08: effective-start anchor resolution. Four cascading cases:
 //   1. Explicit override (participant.effectiveStartAt set) — user claimed on-time manually
 //   2. Default on-time inference — joinedAt within grace of startAt → anchor to startAt
+//   3b. Game-mode kickoff auto-start — past kickoff, in, not late → startAt (2026-07-06)
 //   3. Fallback to startedAt — late joiner with no override, anchored to when they hit Start
 // Return null if no timer started yet (caller should treat as 0 elapsed).
 function effectiveStartFor(participant, wp) {
@@ -3229,8 +3236,26 @@ function effectiveStartFor(participant, wp) {
       && participant.joinedAt <= wp.startAt + ONTIME_GRACE_MS) {
     return wp.startAt;
   }
+  // Kickoff auto-start (2026-07-06): game watchparties anchor everyone who's
+  // in and not marked late to startAt once kickoff passes — no manual tap.
+  // Late participants fall through to startedAt (their clock starts on arrival).
+  if (isGameWp(wp) && typeof wp.startAt === 'number' && Date.now() >= wp.startAt
+      && !participant.late) {
+    return wp.startAt;
+  }
   if (typeof participant.startedAt === 'number') return participant.startedAt;
   return null;
+}
+
+// UI gate: is this participant's timer running? Replaces raw `p.startedAt`
+// checks at game-relevant sites. Deliberately NOT `effectiveStartFor != null`:
+// the on-time-grace case above fires for movie wps too, and movie participants
+// must still tap "Start my timer" to sync (the tap IS the sync for movies).
+function timerRunning(participant, wp) {
+  if (!participant) return false;
+  if (typeof participant.startedAt === 'number') return true;
+  return isGameWp(wp) && !!wp && typeof wp.startAt === 'number' && Date.now() >= wp.startAt
+      && !participant.late;
 }
 
 // Compute elapsed ms for a participant at this moment (handles pause).
@@ -14570,6 +14595,23 @@ window.endMyWatchparty = async function(wpId) {
     // fails during an emergency hot-patch.
     setTimeout(() => window.openDiary(titleId, cowatchers), 150);
   }
+};
+
+// Kickoff auto-start (2026-07-06): "I'll be late" toggle. Late participants
+// are excluded from the kickoff auto-anchor; their clock starts when they
+// arrive and tap Start. Same self-write path shape as startedAt below.
+window.toggleRunningLate = async function(wpId) {
+  if (!state.me) return;
+  const wp = state.watchparties.find(x => x.id === wpId);
+  const mine = wp && myParticipation(wp);
+  if (!mine) return;
+  try {
+    await updateDoc(watchpartyRef(wpId), {
+      [`participants.${state.me.id}.late`]: !mine.late,
+      ...writeAttribution()
+    });
+    renderWatchpartyLive();
+  } catch(e) { alert('Could not update: ' + e.message); }
 };
 
 // Participant starts their personal timer (the "I just hit play" button)
