@@ -46,6 +46,12 @@ export const LEAGUES = {
   ligue1:     { id: 4334, label: 'French Ligue 1',     sportName: 'Soccer',             emoji: '⚽',     source: 'tsd' },
   ucl:        { id: 4480, label: 'UEFA Champions League', sportName: 'Soccer',          emoji: '⚽',     source: 'tsd' },
   mls:        { id: 4346, label: 'American Major League Soccer', sportName: 'Soccer',   emoji: '⚽',     source: 'tsd' },
+  // === Tournaments (Phase: World Cup quick feature, 2026-07-06) ===
+  // `tournament` window drives picker pinning + default league + extended fetch
+  // lookahead via isTournamentActive(). After `end` the league auto-demotes to a
+  // normal chip after mls — no redeploy. 2027 WWC = update id + both dates.
+  worldcup:   { id: 4429, label: 'FIFA World Cup',   sportName: 'Soccer',             emoji: '\u{1F3C6}', source: 'tsd',
+                tournament: { start: '2026-06-11', end: '2026-07-19' } },
   // === Motorsport + fighting ===
   f1:         { id: 4370, label: 'Formula 1',          sportName: 'Motorsport',         emoji: '\u{1F3CE}', source: 'tsd' },
   ufc:        { id: 4443, label: 'UFC',                sportName: 'Fighting',           emoji: '\u{1F94A}', source: 'tsd' }
@@ -210,8 +216,24 @@ export function leagueEmoji(leagueKey) {
   return (LEAGUES[leagueKey] && LEAGUES[leagueKey].emoji) || '\u{1F3AE}';
 }
 
+// True while `nowMs` (default: now) falls inside the league's tournament window,
+// local-time day semantics (zone-less 'T00:00:00' parses as LOCAL by design —
+// "the final is July 19" means the user's July 19).
+export function isTournamentActive(leagueKey, nowMs) {
+  const t = LEAGUES[leagueKey] && LEAGUES[leagueKey].tournament;
+  if (!t) return false;
+  const now = nowMs != null ? new Date(nowMs) : new Date();
+  const start = new Date(t.start + 'T00:00:00');
+  const end = new Date(t.end + 'T23:59:59.999');
+  return now >= start && now <= end;
+}
+
 // List all league keys ordered by US-major → college → soccer → other.
-// UI picker uses this to render tabs in a sensible order.
+// UI picker uses this to render tabs in a sensible order. An active tournament
+// league is pinned first; otherwise it sits at the end of the soccer group.
 export function leagueKeys() {
-  return ['nba','nfl','mlb','nhl','wnba','ncaaf','ncaab','epl','laliga','bundesliga','seriea','ligue1','ucl','mls','f1','ufc'];
+  const base = ['nba','nfl','mlb','nhl','wnba','ncaaf','ncaab','epl','laliga','bundesliga','seriea','ligue1','ucl','mls','f1','ufc'];
+  if (isTournamentActive('worldcup')) return ['worldcup'].concat(base);
+  base.splice(base.indexOf('mls') + 1, 0, 'worldcup');
+  return base;
 }

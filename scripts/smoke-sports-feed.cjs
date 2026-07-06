@@ -6,7 +6,7 @@
 // catalog + normalizer (no js/ requires; ES module CJS-incompat per smoke pattern).
 //
 // Source contract (must match js/sports-feed.js):
-//   - LEAGUES contains 16 keys (4 US-major + 2 college + 7 soccer + 1 WNBA + F1 + UFC)
+//   - LEAGUES contains 17 keys (4 US-major + 2 college + 8 soccer + 1 WNBA + F1 + UFC)
 //   - Each league has id, label, sportName, emoji, source
 //   - normalizeTsdEvent maps TheSportsDB event JSON to canonical Game shape
 //   - state detection: live / final / scheduled flags from strStatus
@@ -29,6 +29,8 @@ const LEAGUES = {
   ligue1:     { id: 4334, label: 'French Ligue 1',               sportName: 'Soccer',             emoji: '⚽',     source: 'tsd' },
   ucl:        { id: 4480, label: 'UEFA Champions League',        sportName: 'Soccer',             emoji: '⚽',     source: 'tsd' },
   mls:        { id: 4346, label: 'American Major League Soccer', sportName: 'Soccer',             emoji: '⚽',     source: 'tsd' },
+  worldcup:   { id: 4429, label: 'FIFA World Cup',               sportName: 'Soccer',             emoji: '\u{1F3C6}', source: 'tsd',
+                tournament: { start: '2026-06-11', end: '2026-07-19' } },
   f1:         { id: 4370, label: 'Formula 1',                    sportName: 'Motorsport',         emoji: '\u{1F3CE}', source: 'tsd' },
   ufc:        { id: 4443, label: 'UFC',                          sportName: 'Fighting',           emoji: '\u{1F94A}', source: 'tsd' }
 };
@@ -76,6 +78,24 @@ function normalizeTsdEvent(ev, leagueKey) {
   };
 }
 
+// ---- Mirror of isTournamentActive (must match sports-feed.js) ----
+function isTournamentActive(leagueKey, nowMs) {
+  const t = LEAGUES[leagueKey] && LEAGUES[leagueKey].tournament;
+  if (!t) return false;
+  const now = nowMs != null ? new Date(nowMs) : new Date();
+  const start = new Date(t.start + 'T00:00:00');
+  const end = new Date(t.end + 'T23:59:59.999');
+  return now >= start && now <= end;
+}
+
+// ---- Mirror of leagueKeys (must match sports-feed.js) ----
+function leagueKeys(nowMs) {
+  const base = ['nba','nfl','mlb','nhl','wnba','ncaaf','ncaab','epl','laliga','bundesliga','seriea','ligue1','ucl','mls','f1','ufc'];
+  if (isTournamentActive('worldcup', nowMs)) return ['worldcup'].concat(base);
+  base.splice(base.indexOf('mls') + 1, 0, 'worldcup');
+  return base;
+}
+
 // ---- Test harness ----
 let passed = 0, failed = 0;
 function check(label, actual, expected) {
@@ -92,14 +112,14 @@ function checkPartial(label, actual, predicate) {
 // ---- Scenarios ----
 
 console.log('\n-- Scenario A: League catalog ---');
-check('A1 LEAGUES has 16 entries', Object.keys(LEAGUES).length, 16);
+check('A1 LEAGUES has 17 entries', Object.keys(LEAGUES).length, 17);
 check('A2 NBA league id is 4387', LEAGUES.nba.id, 4387);
 check('A3 EPL league id is 4328', LEAGUES.epl.id, 4328);
 check('A4 F1 league id is 4370', LEAGUES.f1.id, 4370);
 check('A5 UFC league id is 4443', LEAGUES.ufc.id, 4443);
 checkPartial('A6 every league has source tsd', LEAGUES, x => Object.values(x).every(l => l.source === 'tsd'));
 checkPartial('A7 every league has label + emoji + sportName', LEAGUES, x => Object.values(x).every(l => l.label && l.emoji && l.sportName));
-checkPartial('A8 7 soccer leagues present', LEAGUES, x => Object.values(x).filter(l => l.sportName === 'Soccer').length === 7);
+checkPartial('A8 8 soccer leagues present', LEAGUES, x => Object.values(x).filter(l => l.sportName === 'Soccer').length === 8);
 
 console.log('\n-- Scenario B: normalizeTsdEvent — basic mapping ---');
 const evScheduled = {
@@ -203,6 +223,31 @@ console.log('\n-- Scenario G: Phase 28 additive fields season/round/stage (PICK-
   const out = normalizeTsdEvent({ idEvent: 'g4', strEvent: 'X', strTimestamp: '' }, 'mlb');
   check('G4.1 season=unknown when no startMs and no strSeason', out.season, 'unknown');
 }
+
+console.log('\n-- Scenario H: World Cup tournament window + picker ordering ---');
+check('H1 worldcup league id is 4429', LEAGUES.worldcup.id, 4429);
+check('H2 worldcup tournament window', LEAGUES.worldcup.tournament, { start: '2026-06-11', end: '2026-07-19' });
+const DURING = Date.parse('2026-07-06T12:00:00');    // mid-knockout
+const BEFORE = Date.parse('2026-06-01T12:00:00');    // pre-tournament
+const AFTER  = Date.parse('2026-07-20T12:00:00');    // day after final
+const FINAL_DAY = Date.parse('2026-07-19T21:00:00'); // final kickoff evening
+check('H3 active mid-tournament', isTournamentActive('worldcup', DURING), true);
+check('H4 inactive before start', isTournamentActive('worldcup', BEFORE), false);
+check('H5 inactive day after final', isTournamentActive('worldcup', AFTER), false);
+check('H6 still active on final day evening', isTournamentActive('worldcup', FINAL_DAY), true);
+check('H7 non-tournament league never active', isTournamentActive('epl', DURING), false);
+check('H8 active → worldcup first', leagueKeys(DURING)[0], 'worldcup');
+check('H9 active → 17 keys', leagueKeys(DURING).length, 17);
+check('H10 inactive → worldcup after mls', leagueKeys(AFTER)[leagueKeys(AFTER).indexOf('mls') + 1], 'worldcup');
+check('H11 inactive → nba first', leagueKeys(AFTER)[0], 'nba');
+
+console.log('\n-- Scenario S: source sentinels (js/sports-feed.js) ---');
+const fs = require('fs');
+const path = require('path');
+const feedSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'sports-feed.js'), 'utf8');
+checkPartial('S1 source has worldcup league id 4429', feedSrc, s => s.includes('worldcup') && s.includes('4429'));
+checkPartial('S2 source has tournament window dates', feedSrc, s => s.includes("start: '2026-06-11'") && s.includes("end: '2026-07-19'"));
+checkPartial('S3 source exports isTournamentActive', feedSrc, s => s.includes('export function isTournamentActive'));
 
 // ---- Results ----
 console.log('\n=== Results: ' + passed + ' passed, ' + failed + ' failed ===');
