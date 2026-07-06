@@ -5445,7 +5445,7 @@ function updateWatchpartyLiveTick() {
   const timerEl = document.getElementById('wp-live-timer-display');
   if (timerEl) {
     const mine = myParticipation(wp);
-    if (mine && mine.startedAt) {
+    if (mine && timerRunning(mine, wp)) {
       const next = formatElapsed(computeElapsed(mine, wp));
       if (timerEl.textContent !== next) timerEl.textContent = next;
     }
@@ -5466,7 +5466,7 @@ function updateWatchpartyLiveTick() {
     const timeEl = chip.querySelector('[data-role="pt-time"]');
     if (!p || !timeEl) return;
     let statusLabel;
-    if (!p.startedAt) statusLabel = 'Joined';
+    if (!timerRunning(p, wp)) statusLabel = (p.late && isGameWp(wp)) ? 'Running late' : 'Joined';
     else if (p.pausedAt) statusLabel = 'Paused';
     else {
       const minutes = Math.floor(computeElapsed(p, wp) / 60000);
@@ -5475,7 +5475,7 @@ function updateWatchpartyLiveTick() {
     if (timeEl.textContent !== statusLabel) timeEl.textContent = statusLabel;
     // Paused/joined class drift — toggle if needed so dim state matches
     const wantPaused = !!p.pausedAt;
-    const wantJoined = !p.startedAt;
+    const wantJoined = !timerRunning(p, wp);
     if (chip.classList.contains('paused') !== wantPaused) chip.classList.toggle('paused', wantPaused);
     if (chip.classList.contains('joined') !== wantJoined) chip.classList.toggle('joined', wantJoined);
   });
@@ -12771,7 +12771,7 @@ function renderWatchpartyBanner() {
     const now = Date.now();
     const mine = myParticipation(wp);
     const joined = !!mine;
-    const started = mine && mine.startedAt;
+    const started = mine && timerRunning(mine, wp);
     const preStart = wp.startAt > now;
     const participantCount = Object.keys(wp.participants || {}).length;
     const isSport = !!wp.sportEvent;
@@ -13163,7 +13163,7 @@ function renderWatchpartyLive() {
       ${isReplay ? '<div class="wp-live-revisit-subline">together again</div>' : ''}
       <div class="wp-live-status">${statusText}${mine && mine.pausedAt && !isReplay ? ' · <span style="color:var(--accent);">Paused</span>' : ''}</div>
     </div>
-    ${mine && mine.startedAt && !isReplay ? `<div class="wp-live-timer" id="wp-live-timer-display">${formatElapsed(computeElapsed(mine, wp))}</div>` : ''}
+    ${mine && timerRunning(mine, wp) && !isReplay ? `<div class="wp-live-timer" id="wp-live-timer-display">${formatElapsed(computeElapsed(mine, wp))}</div>` : ''}
     <button class="pill icon-only" aria-label="Close watchparty" onclick="closeWatchpartyLive()" style="margin-left:6px;">✕</button>
   </div>`;
 
@@ -13239,7 +13239,7 @@ function renderWatchpartyLive() {
       <div style="color:var(--ink-dim);font-size:var(--t-meta);">Starts in</div>
       <div class="wp-prelaunch-count" id="wp-prelaunch-count">${countdownStr}</div>
       <div style="font-size:var(--t-meta);color:var(--ink-dim);margin-bottom:18px;">${participants.length} ${participants.length===1?'person':'people'} in: ${participants.map(([,p]) => p.name).join(', ')}</div>
-      <div style="font-size:var(--t-meta);color:var(--ink-dim);font-style:italic;">When you actually hit play, tap "Start my timer" below so your reactions line up with everyone else's.</div>
+      <div style="font-size:var(--t-meta);color:var(--ink-dim);font-style:italic;">${isGameWp(wp) ? 'Your timer starts automatically at kickoff. Can\'t make the start? Tap "I\'ll be late" below.' : 'When you actually hit play, tap "Start my timer" below so your reactions line up with everyone else\'s.'}</div>
     </div>`;
   } else if (!mine) {
     // Phase 26 / CR-26-02 — replay-mode entry by a non-original-participant must render
@@ -13254,18 +13254,18 @@ function renderWatchpartyLive() {
       body = `<div class="wp-prelaunch">
         <div style="font-family:'Instrument Serif','Fraunces',serif;font-size:var(--t-h2);font-weight:400;margin-bottom:8px;">Ready when you are</div>
         <div style="font-size:var(--t-meta);color:var(--ink-dim);margin-bottom:18px;">Start the movie on your device, then tap the button below to sync your timer with everyone else.</div>
-        ${participants.length > 1 ? `<div style="font-size:var(--t-meta);color:var(--ink-dim);">Already watching: ${participants.filter(([,p]) => p.startedAt).map(([,p]) => p.name).join(', ') || 'nobody yet'}</div>` : ''}
+        ${participants.length > 1 ? `<div style="font-size:var(--t-meta);color:var(--ink-dim);">Already watching: ${participants.filter(([,p]) => timerRunning(p, wp)).map(([,p]) => p.name).join(', ') || 'nobody yet'}</div>` : ''}
       </div>`;
     }
-  } else if (!mine.startedAt) {
+  } else if (!timerRunning(mine, wp)) {
     // Phase 7 Plan 06 (Gap #3): joined participant whose timer hasn't started yet
     // (late joiner / pre-start creator / re-joiner). Show the "Ready when you are"
     // prompt ABOVE the participant strip + reactions feed so they see the backlog
     // in wallclock order while they spin up their own timer.
     const prompt = `<div class="wp-prelaunch" style="padding-bottom:12px;">
       <div style="font-family:'Instrument Serif','Fraunces',serif;font-size:var(--t-h2);font-weight:400;margin-bottom:8px;">Ready when you are</div>
-      <div style="font-size:var(--t-meta);color:var(--ink-dim);margin-bottom:18px;">Start the movie on your device, then tap the button below to sync your timer with everyone else.</div>
-      ${participants.length > 1 ? `<div style="font-size:var(--t-meta);color:var(--ink-dim);">Already watching: ${participants.filter(([,p]) => p.startedAt).map(([,p]) => p.name).join(', ') || 'nobody yet'}</div>` : ''}
+      <div style="font-size:var(--t-meta);color:var(--ink-dim);margin-bottom:18px;">${isGameWp(wp) ? 'Catching up? Tap the button below when you\'re watching — your clock starts from your own kickoff.' : 'Start the movie on your device, then tap the button below to sync your timer with everyone else.'}</div>
+      ${participants.length > 1 ? `<div style="font-size:var(--t-meta);color:var(--ink-dim);">Already watching: ${participants.filter(([,p]) => timerRunning(p, wp)).map(([,p]) => p.name).join(', ') || 'nobody yet'}</div>` : ''}
     </div>`;
     body = prompt
       + (!isReplay ? renderParticipantTimerStrip(wp) : '')
@@ -13308,6 +13308,7 @@ function renderWatchpartyLive() {
       footer = `<div class="wp-live-footer">
         <div style="text-align:center;color:var(--ink-dim);font-size:var(--t-meta);margin-bottom:8px;">You're in. We'll let you know when it's time.</div>
         <div style="display:flex;gap:6px;">
+          ${isGameWp(wp) ? `<button class="wp-control-btn${mine.late ? ' danger' : ''}" style="flex:1;" onclick="toggleRunningLate('${wp.id}')">${mine.late ? '⏱ Marked late — undo' : "⏱ I'll be late"}</button>` : ''}
           <button class="wp-control-btn" style="flex:1;" onclick="leaveWatchparty('${wp.id}')">Leave</button>
           ${isHost ? `<button class="wp-control-btn danger" style="flex:1;" onclick="cancelWatchparty('${wp.id}')">Cancel watchparty</button>` : ''}
         </div>
@@ -13315,7 +13316,7 @@ function renderWatchpartyLive() {
     }
   } else if (!mine) {
     footer = `<div class="wp-live-footer"><button class="modal-close" onclick="joinWatchparty('${wp.id}')">Join late</button></div>`;
-  } else if (!mine.startedAt) {
+  } else if (!timerRunning(mine, wp)) {
     footer = `<div class="wp-live-footer"><button class="modal-close" onclick="startMyWatchpartyTimer('${wp.id}')">▶ Start my timer</button></div>`;
   } else {
     footer = renderWatchpartyFooter(wp, mine);
@@ -13546,7 +13547,7 @@ function renderParticipantTimerStrip(wp) {
     const initial = (name || '?')[0].toUpperCase();
     let statusLabel;
     let chipClass = '';
-    if (!p.startedAt) { statusLabel = 'Joined'; chipClass = 'joined'; }
+    if (!timerRunning(p, wp)) { statusLabel = (p.late && isGameWp(wp)) ? 'Running late' : 'Joined'; chipClass = 'joined'; }
     else if (p.pausedAt) { statusLabel = 'Paused'; chipClass = 'paused'; }
     else {
       const mins = Math.floor(computeElapsed(p, wp) / 60000);
@@ -13829,7 +13830,7 @@ async function postReaction(payload) {
   // when revisiting an archived wp, so we bypass it in replay mode too.
   const isReplay = state.activeWatchpartyMode === 'revisit';
   if (!isReplay) {
-    if (!mine || !mine.startedAt) { alert('Start your timer first.'); return; }
+    if (!mine || !timerRunning(mine, wp)) { alert('Start your timer first.'); return; }
     if (mine.pausedAt) { alert('You are paused. Resume to post.'); return; }
   }
   const elapsedMs = isReplay ? 0 : computeElapsed(mine, wp);
@@ -13868,7 +13869,7 @@ window.toggleWpPause = async function() {
   const wp = state.watchparties.find(x => x.id === state.activeWatchpartyId);
   if (!wp || !state.me) return;
   const mine = myParticipation(wp);
-  if (!mine || !mine.startedAt) return;
+  if (!mine || !timerRunning(mine, wp)) return;
   const now = Date.now();
   if (mine.pausedAt) {
     // Resuming: add the pause duration to pausedOffset, clear pausedAt
