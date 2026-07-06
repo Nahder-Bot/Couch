@@ -11432,7 +11432,10 @@ window.loadGamePickerLeague = async function(leagueKey) {
   if (!listEl) return;
   listEl.innerHTML = '<div class="game-picker-empty"><em>Loading games…</em></div>';
   try {
-    const games = await SportsDataProvider.getSchedule(leagueKey, 7);
+    const raw = await SportsDataProvider.getSchedule(leagueKey, 7);
+    // Mirror renderSportsGames: only live or upcoming games are pickable —
+    // a daily World Cup slate otherwise surfaces yesterday's finished games.
+    const games = (raw || []).filter(g => g && (g.isScheduled || g.isLive));
     if (!games || !games.length) {
       listEl.innerHTML = '<div class="game-picker-empty"><em>No live games right now &mdash; check back near kickoff.</em></div>';
       return;
@@ -11488,7 +11491,7 @@ window.confirmGamePicker = async function() {
   if (!_videoCheck.ok) return;
   const parsedVideoUrl = _videoCheck.parsed;
   const game = _gamePickerSelected;
-  const leagueEmojis = { nfl: '🏈', nba: '🏀', mlb: '⚾', nhl: '🏒' };
+  const leagueEmojis = { nfl: '🏈', nba: '🏀', mlb: '⚾', nhl: '🏒', worldcup: '🏆' };
   const id = 'wp_' + Date.now() + '_' + Math.random().toString(36).slice(2,8);
   const creatorTimeZone = (() => {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; }
