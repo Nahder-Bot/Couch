@@ -103,6 +103,10 @@ sentinel('S2 isGameWp helper defined', appJs.includes('function isGameWp('));
 sentinel('S3 timerRunning helper defined', appJs.includes('function timerRunning('));
 sentinel('S4 toggleRunningLate defined', appJs.includes('window.toggleRunningLate'));
 sentinel('S5 late field written via participants map path', appJs.includes('.late`]:'));
+sentinel('S6 Running late chip label present', appJs.includes("'Running late'"));
+sentinel('S7 game lobby auto-start copy present', appJs.includes('Your timer starts automatically at kickoff'));
+sentinel('S8 late toggle button wired', appJs.includes("toggleRunningLate('${wp.id}')"));
+sentinel('S9 no raw startedAt gate left at reaction site', !appJs.includes("if (!mine || !mine.startedAt) { alert('Start your timer first.'); return; }"));
 
 console.log('\n=== Results: ' + passed + ' passed, ' + failed + ' failed ===');
 if (failed > 0) { console.log('SOME TESTS FAILED'); process.exit(1); }
