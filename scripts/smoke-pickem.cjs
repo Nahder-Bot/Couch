@@ -345,7 +345,7 @@ void QN_FUNCTIONS;
     eqContains('8.F fetchF1Roster uses Jolpica /drivers/ endpoint',
       appJs, 'api.jolpi.ca/ergast/f1');
     eqContains('8.G UFC filter at picker render (PICK-28-27 D-17 update 2)',
-      appJs, "leagueKeys.filter(k => k !== 'ufc')");
+      appJs, "leagueKeys.filter(k => k !== 'ufc' && k !== 'worldcup')");
     // 8.H — NEGATIVE sentinel: js/app.js must NOT contain a UFC pickType case.
     eqContains("8.H NO UFC pickType in picker render switch (negative sentinel — D-17 update 2)",
       appJs && !appJs.includes("case 'ufc_winner_method'") ? 'NO_UFC_PICKER' : null,
