@@ -19757,9 +19757,11 @@ window.onFlowARetryPick = function() {
 // REVIEWS Amendment 13 — submitPick allowlist (defense-in-depth at the UI layer).
 const ALLOWED_PICK_TYPES = new Set(['team_winner', 'team_winner_or_draw', 'f1_podium']);
 
-// Snapshot the 16-league key list at module load. Plan-spec literal:
-// `leagueKeys.filter(k => k !== 'ufc')` — the smoke sentinel checks this
-// exact form. feedLeagueKeys() returns the canonical ordered array.
+// Snapshot the league key list at module load (17 keys while the World Cup
+// tournament window is active, 16 otherwise). Plan-spec literal:
+// `leagueKeys.filter(k => k !== 'ufc' && k !== 'worldcup')` — the smoke
+// sentinel checks this exact form. feedLeagueKeys() returns the canonical
+// ordered array.
 const leagueKeys = feedLeagueKeys();
 
 // Phase 28 — pick'em listener + cache slots, idempotent default-init so
@@ -20020,9 +20022,11 @@ async function fillPickemF1Selects(rootEl) {
 function renderPickemSurface(leagueKey, dayWindow) {
   const el = document.getElementById('pe-content');
   if (!el) return;
-  // PICK-28-27 — D-17 update 2: filter UFC out at render time.
-  // Plan-spec literal `leagueKeys.filter(k => k !== 'ufc')` is the smoke sentinel.
-  const PICKEM_LEAGUES = leagueKeys.filter(k => k !== 'ufc');
+  // PICK-28-27 — D-17 update 2: filter UFC out at render time; worldcup
+  // excluded too (knockout draw/AET/pens scoring semantics untested —
+  // declined scope 2026-07-06). Plan-spec literal
+  // `leagueKeys.filter(k => k !== 'ufc' && k !== 'worldcup')` is the smoke sentinel.
+  const PICKEM_LEAGUES = leagueKeys.filter(k => k !== 'ufc' && k !== 'worldcup');
   const today = dayWindow || pickemTodayUtcDateString();
   const myId = state.me && state.me.id;
   const sections = [];
@@ -20430,7 +20434,7 @@ window.renderPickemTonightLink = async function() {
   // Lazy-fetch a single small probe — NFL or NBA — to decide whether to show
   // the link. Avoids fetching all 15 leagues just to gate visibility.
   try {
-    const PICKEM_LEAGUES = leagueKeys.filter(k => k !== 'ufc');
+    const PICKEM_LEAGUES = leagueKeys.filter(k => k !== 'ufc' && k !== 'worldcup');
     let hasGames = false;
     for (const lk of PICKEM_LEAGUES.slice(0, 3)) {
       const games = await feedFetchSchedule(lk, 7);
