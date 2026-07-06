@@ -223,9 +223,10 @@ eqContains('2.46 app.js lobby call site uses -lobby suffix (B2 fix)', appJsSrc, 
 // Floor for renderAddFamilySection occurrences: function decl (1) + wp-create call (1) + snapshot call (1) + lobby call (1) >= 4.
 eq('2.47 app.js renderAddFamilySection occurrences >= 4 (decl + 3 call sites)', (appJsSrc.match(/renderAddFamilySection/g) || []).length >= 4, true);
 
-// === Wave 3 — W4 fix: zero-member family guard error matrix copy (Plan 02 CF + Plan 04 UI) ===
-// addFamilyToWp CF throws failed-precondition for zero-member families; UI surfaces a warm, brand-voice toast.
-eqContains('2.48 app.js failed-precondition toast for zero-member family (W4 fix)', appJsSrc, "hasn't added any members yet");
+// === Wave 3 — W4 fix superseded by Phase 30 HIGH-4: zero-member copy folded into not-found ===
+// The CF no longer throws failed-precondition for zero-member families (family-existence
+// enumeration leak); the client toast copy was removed with it. Mirror 2.18b: assert GONE.
+eq('2.48 app.js zero-member toast copy removed (HIGH-4, mirrors 2.18b)', appJsSrc.includes("hasn't added any members yet"), false);
 
 // === Section 3: floor meta-assertion (Plan 05 may raise this further) ===
 console.log('-- 3. production-code sentinel floor meta-assertion --');
