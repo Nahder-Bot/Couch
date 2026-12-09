@@ -15,13 +15,17 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { resolveCouchDeploy } = require('./resolve-deploy-path.cjs');
 
-const QUEUENIGHT_INDEX = path.resolve(__dirname, '..', '..', '..', 'queuenight', 'functions', 'index.js');
+const deployInfo = resolveCouchDeploy();
+const QUEUENIGHT_INDEX = deployInfo.functionsDir
+  ? path.join(deployInfo.functionsDir, 'index.js')
+  : path.resolve(__dirname, '..', '..', 'couch-deploy', 'functions', 'index.js');
 
 if (!fs.existsSync(QUEUENIGHT_INDEX)) {
-  console.log('SKIP: queuenight sibling repo not found at ' + QUEUENIGHT_INDEX);
-  console.log('      smoke-availability requires queuenight/functions/index.js to exist locally.');
-  console.log('      Skipping (exit 0) — this is expected on machines without the queuenight sibling.');
+  console.log('SKIP: couch-deploy / queuenight sibling repo not found (tried: ' + deployInfo.tried.join(', ') + ')');
+  console.log('      smoke-availability requires couch-deploy/functions/index.js to exist locally.');
+  console.log('      Skipping (exit 0) — this is expected on machines without the deploy sibling.');
   process.exit(0);
 }
 

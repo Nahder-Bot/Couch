@@ -14,8 +14,9 @@
 
 const fs = require('fs');
 const path = require('path');
+const { resolveCouchDeploy } = require('./resolve-deploy-path.cjs');
 
-const QN_FUNCTIONS = path.resolve(__dirname, '..', '..', '..', 'queuenight', 'functions');
+const QN_FUNCTIONS = resolveCouchDeploy().functionsDir || path.resolve(__dirname, '..', '..', 'couch-deploy', 'functions');
 
 let passed = 0;
 let failed = 0;
