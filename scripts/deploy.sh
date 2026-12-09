@@ -8,7 +8,7 @@
 #   ./scripts/deploy.sh --allow-dirty <tag>   # skip dirty-tree abort (Pitfall 7 escape hatch)
 #
 # Environment variables (review fix HIGH-4):
-#   COUCH_DEPLOY_PATH  Path to the deploy-mirror sibling repo. Default: ../../couch-deploy
+#   COUCH_DEPLOY_PATH  Path to the deploy-mirror sibling repo. Default: ../couch-deploy
 #                      Set this in your shell profile if your deploy mirror lives elsewhere.
 #                      Example (git-bash):  export COUCH_DEPLOY_PATH="/c/path/to/couch-deploy"
 #                      (Legacy QUEUENIGHT_PATH is still accepted with a deprecation warning.)
@@ -33,8 +33,8 @@ if [ -n "${QUEUENIGHT_PATH:-}" ] && [ -z "${COUCH_DEPLOY_PATH:-}" ]; then
   COUCH_DEPLOY_PATH="${QUEUENIGHT_PATH}"
 fi
 if [ -n "${COUCH_DEPLOY_PATH:-}" ]; then
-  if [ ! -d "${COUCH_DEPLOY_PATH}" ]; then
-    echo "ERROR: explicit COUCH_DEPLOY_PATH/QUEUENIGHT_PATH does not exist: ${COUCH_DEPLOY_PATH}" >&2
+  if [ ! -d "${COUCH_DEPLOY_PATH}/public" ] || [ ! -d "${COUCH_DEPLOY_PATH}/functions" ]; then
+    echo "ERROR: explicit COUCH_DEPLOY_PATH/QUEUENIGHT_PATH must contain public/ and functions/: ${COUCH_DEPLOY_PATH}" >&2
     exit 1
   fi
   COUCH_DEPLOY_ROOT_RAW="${COUCH_DEPLOY_PATH}"
@@ -47,18 +47,23 @@ else
     "${REPO_ROOT}/../../queuenight" \
     "${HOME}/couch-deploy" \
     "${HOME}/queuenight"; do
-    if [ -d "${CAND}" ]; then
+    if [ -d "${CAND}/public" ] && [ -d "${CAND}/functions" ]; then
       COUCH_DEPLOY_ROOT_RAW="${CAND}"
       break
     fi
   done
   if [ -z "${COUCH_DEPLOY_ROOT_RAW}" ]; then
-    echo "ERROR: deploy-mirror repo not found (checked ../couch-deploy, ../../couch-deploy, ~/couch-deploy, and legacy queuenight paths)." >&2
+    echo "ERROR: deploy-mirror repo (with public/ and functions/) not found (checked ../couch-deploy, ../../couch-deploy, ~/couch-deploy, and legacy queuenight paths)." >&2
     echo "       Either place couch-deploy beside this repo at ../couch-deploy or set COUCH_DEPLOY_PATH." >&2
     exit 1
   fi
 fi
 COUCH_DEPLOY_ROOT="$(cd "${COUCH_DEPLOY_ROOT_RAW}" && pwd)"
+# Export a Windows-native path when running in Git Bash on Windows so all Node smoke
+# contracts inspect the exact mirror being deployed (and never silently skip).
+COUCH_DEPLOY_WIN="$(cd "${COUCH_DEPLOY_ROOT}" && (pwd -W 2>/dev/null || pwd))"
+export COUCH_DEPLOY_PATH="${COUCH_DEPLOY_WIN}"
+export COUCH_DEPLOY_STRICT=1
 
 cd "$REPO_ROOT"
 
@@ -95,39 +100,52 @@ TAG="${1:-}"
 #      there before continuing the hosting deploy.
 REPO_RULES="${REPO_ROOT}/firestore.rules"
 MIRROR_RULES="${COUCH_DEPLOY_ROOT}/firestore.rules"
-if [ -f "$REPO_RULES" ] && [ -f "$MIRROR_RULES" ]; then
-  if ! diff -q "$REPO_RULES" "$MIRROR_RULES" >/dev/null 2>&1; then
-    if [ "$SYNC_RULES" -eq 1 ]; then
-      echo "Rules-mirror drift detected — mirroring couch/firestore.rules -> ${MIRROR_RULES} ..."
-      cp "$REPO_RULES" "$MIRROR_RULES"
-      (cd "$COUCH_DEPLOY_ROOT" && git add firestore.rules && \
-        git commit -m "chore(rules): auto-mirror couch firestore.rules ($(date -u +%Y-%m-%dT%H:%M:%SZ))" >/dev/null) \
-        || { echo "ERROR: failed to commit mirror in $COUCH_DEPLOY_ROOT" >&2; exit 1; }
-      echo "Mirror updated. Deploying firestore.rules from $COUCH_DEPLOY_ROOT ..."
-      (cd "$COUCH_DEPLOY_ROOT" && firebase deploy --only firestore:rules --project queuenight-84044) \
-        || { echo "ERROR: rules deploy failed" >&2; exit 1; }
-      echo "Rules deploy complete. Continuing with hosting deploy..."
-    else
-      echo "ERROR: couch/firestore.rules differs from ${MIRROR_RULES}" >&2
-      echo "       The source-of-truth (this repo) is ahead of the deploy mirror." >&2
-      echo "       Diff (mirror -> source-of-truth):" >&2
-      diff -u "$MIRROR_RULES" "$REPO_RULES" | head -40 | sed 's/^/         /' >&2
-      echo "" >&2
-      echo "       Re-run with --sync-rules to auto-mirror + deploy rules + continue:" >&2
-      echo "         bash scripts/deploy.sh --sync-rules ${TAG:-<tag>}" >&2
-      echo "" >&2
-      echo "       OR manually mirror, commit, deploy rules, then re-run this script:" >&2
-      echo "         cp '$REPO_RULES' '$MIRROR_RULES'" >&2
-      echo "         (cd '$COUCH_DEPLOY_ROOT' && git add firestore.rules && \\" >&2
-      echo "          git commit -m 'chore(rules): mirror couch')" >&2
-      echo "         (cd '$COUCH_DEPLOY_ROOT' && firebase deploy --only firestore:rules --project queuenight-84044)" >&2
-      echo "" >&2
-      echo "       (Wave 4 / CR-12 — closes the v44 deploy-mirror gap. See RUNBOOK §H.)" >&2
-      exit 1
-    fi
-  else
-    echo "Rules-mirror in sync."
+if [ ! -f "$REPO_RULES" ] || [ ! -f "$MIRROR_RULES" ]; then
+  echo "ERROR: firestore.rules missing on source ($REPO_RULES) or deploy mirror ($MIRROR_RULES)." >&2
+  exit 1
+fi
+DIFF_STRIP_FLAG=""
+if diff --strip-trailing-cr "$REPO_RULES" "$REPO_RULES" >/dev/null 2>&1; then
+  DIFF_STRIP_FLAG="--strip-trailing-cr"
+fi
+RULES_DIFFER=0
+if ! diff -q $DIFF_STRIP_FLAG "$REPO_RULES" "$MIRROR_RULES" >/dev/null 2>&1; then
+  RULES_DIFFER=1
+fi
+if [ "$RULES_DIFFER" -eq 1 ] && [ "$SYNC_RULES" -eq 0 ]; then
+  echo "ERROR: couch/firestore.rules differs from ${MIRROR_RULES}" >&2
+  echo "       The source-of-truth (this repo) is ahead of the deploy mirror." >&2
+  echo "       Diff (mirror -> source-of-truth):" >&2
+  { diff -u $DIFF_STRIP_FLAG "$MIRROR_RULES" "$REPO_RULES" || true; } | head -40 | sed 's/^/         /' >&2 || true
+  echo "" >&2
+  echo "       Re-run with --sync-rules to auto-mirror + deploy rules + continue:" >&2
+  echo "         bash scripts/deploy.sh --sync-rules ${TAG:-<tag>}" >&2
+  echo "" >&2
+  echo "       OR manually mirror, commit, deploy rules, then re-run this script:" >&2
+  echo "         cp '$REPO_RULES' '$MIRROR_RULES'" >&2
+  echo "         (cd '$COUCH_DEPLOY_ROOT' && git add firestore.rules && \\" >&2
+  echo "          git commit -m 'chore(rules): mirror couch')" >&2
+  echo "         (cd '$COUCH_DEPLOY_ROOT' && firebase deploy --only firestore:rules --project queuenight-84044)" >&2
+  echo "" >&2
+  echo "       (Wave 4 / CR-12 — closes the v44 deploy-mirror gap. See RUNBOOK §H.)" >&2
+  exit 1
+elif [ "$SYNC_RULES" -eq 1 ]; then
+  if [ "$RULES_DIFFER" -eq 1 ]; then
+    echo "Rules-mirror drift detected — mirroring couch/firestore.rules -> ${MIRROR_RULES} ..."
+    cp "$REPO_RULES" "$MIRROR_RULES"
   fi
+  if [ -n "$(cd "$COUCH_DEPLOY_ROOT" && git status --porcelain firestore.rules 2>/dev/null)" ]; then
+    (cd "$COUCH_DEPLOY_ROOT" && git add firestore.rules && \
+      git commit -m "chore(rules): auto-mirror couch firestore.rules ($(date -u +%Y-%m-%dT%H:%M:%SZ))" >/dev/null) \
+      || { echo "ERROR: failed to commit mirror in $COUCH_DEPLOY_ROOT" >&2; exit 1; }
+    echo "Mirror updated in git."
+  fi
+  echo "Deploying firestore.rules from $COUCH_DEPLOY_ROOT ..."
+  (cd "$COUCH_DEPLOY_ROOT" && firebase deploy --only firestore:rules --project queuenight-84044) \
+    || { echo "ERROR: rules deploy failed" >&2; exit 1; }
+  echo "Rules deploy complete. Continuing with hosting deploy..."
+else
+  echo "Rules-mirror in sync."
 fi
 
 # 0.5. Pre-flight: ensure port 8080 (Firestore emulator) is free.
@@ -215,6 +233,14 @@ if [ -f scripts/smoke-pickem.cjs ]; then
   node scripts/smoke-pickem.cjs > /dev/null \
     || { echo "ERROR: smoke-pickem failed -- aborting deploy." >&2; exit 1; }
 fi
+if [ -f scripts/smoke-couch-groups.cjs ]; then
+  node scripts/smoke-couch-groups.cjs > /dev/null \
+    || { echo "ERROR: smoke-couch-groups failed -- aborting deploy." >&2; exit 1; }
+fi
+if [ -f scripts/smoke-kickoff-autostart.cjs ]; then
+  node scripts/smoke-kickoff-autostart.cjs > /dev/null \
+    || { echo "ERROR: smoke-kickoff-autostart failed -- aborting deploy." >&2; exit 1; }
+fi
 # Phase 16 / CAL-16 -- Calendar Layer smoke contracts (Plan 16-02 cadence helper +
 # Plan 16-03 materializer CF + Plan 16-04 reminder branch / DR-3 lockstep).
 # Register all 3 sequentially; deploy aborts on any failure.
@@ -238,7 +264,7 @@ if [ -f scripts/smoke-app-parse.cjs ]; then
   node scripts/smoke-app-parse.cjs > /dev/null \
     || { echo "ERROR: smoke-app-parse failed -- aborting deploy." >&2; exit 1; }
 fi
-echo "Smoke contracts pass (positionToSeconds + matches/considerable + availability + kid-mode + decision-explanation + conflict-aware-empty + sports-feed + native-video-player + position-anchored-reactions + guest-rsvp + pickem + series-cadence-compute + series-materializer + series-idempotency + app-parse)."
+echo "Smoke contracts pass (all 16 pure-function & cross-repo contracts green)."
 
 # 3. Verify couch-deploy mirror exists (deploy target)
 if [ ! -d "${COUCH_DEPLOY_ROOT}/public" ]; then

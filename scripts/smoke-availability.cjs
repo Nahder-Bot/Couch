@@ -23,6 +23,10 @@ const QUEUENIGHT_INDEX = deployInfo.functionsDir
   : path.resolve(__dirname, '..', '..', 'couch-deploy', 'functions', 'index.js');
 
 if (!fs.existsSync(QUEUENIGHT_INDEX)) {
+  if (process.env.COUCH_DEPLOY_STRICT === '1') {
+    console.error('FAIL: couch-deploy / queuenight sibling repo missing during strict deploy check (tried: ' + deployInfo.tried.join(', ') + ')');
+    process.exit(1);
+  }
   console.log('SKIP: couch-deploy / queuenight sibling repo not found (tried: ' + deployInfo.tried.join(', ') + ')');
   console.log('      smoke-availability requires couch-deploy/functions/index.js to exist locally.');
   console.log('      Skipping (exit 0) — this is expected on machines without the deploy sibling.');

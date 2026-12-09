@@ -5,7 +5,8 @@
   "scripts": {
     "deploy": "bash scripts/deploy.sh",
     "stamp": "node scripts/stamp-build-date.cjs",
-    "smoke": "node scripts/smoke-position-transform.cjs && node scripts/smoke-tonight-matches.cjs && node scripts/smoke-availability.cjs && node scripts/smoke-kid-mode.cjs && node scripts/smoke-decision-explanation.cjs && node scripts/smoke-conflict-aware-empty.cjs && node scripts/smoke-sports-feed.cjs && node scripts/smoke-native-video-player.cjs && node scripts/smoke-position-anchored-reactions.cjs && node scripts/smoke-guest-rsvp.cjs && node scripts/smoke-pickem.cjs && node scripts/smoke-couch-groups.cjs && node scripts/smoke-kickoff-autostart.cjs && node scripts/smoke-app-parse.cjs",
+    "smoke": "node scripts/smoke-position-transform.cjs && node scripts/smoke-tonight-matches.cjs && node scripts/smoke-availability.cjs && node scripts/smoke-kid-mode.cjs && node scripts/smoke-decision-explanation.cjs && node scripts/smoke-conflict-aware-empty.cjs && node scripts/smoke-sports-feed.cjs && node scripts/smoke-native-video-player.cjs && node scripts/smoke-position-anchored-reactions.cjs && node scripts/smoke-guest-rsvp.cjs && node scripts/smoke-pickem.cjs && node scripts/smoke-couch-groups.cjs && node scripts/smoke-kickoff-autostart.cjs && node scripts/smoke-series-cadence-compute.cjs && node scripts/smoke-series-materializer.cjs && node scripts/smoke-series-idempotency.cjs && node scripts/smoke-app-parse.cjs",
+    "smoke:series": "node scripts/smoke-series-cadence-compute.cjs && node scripts/smoke-series-materializer.cjs && node scripts/smoke-series-idempotency.cjs",
     "smoke:position": "node scripts/smoke-position-transform.cjs",
     "smoke:tonight": "node scripts/smoke-tonight-matches.cjs",
     "smoke:availability": "node scripts/smoke-availability.cjs",
