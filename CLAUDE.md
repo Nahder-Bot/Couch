@@ -25,9 +25,9 @@
   - `js/app.js` — all feature logic (~15800 lines as of 2026-04-27 / Phase 15.1; imports from the above. Phases 14 + 15 + 15.1 added ~5500 lines — was ~10200 at end of Phase 13)
 - **CSS:** `css/app.css` (~2360 lines; warm-dark design system, 47-token semantic alias layer from 09-02, Phase 9/DESIGN-03 utility classes ~line 2210, desktop `@media (min-width:900px)` block ~line 2330) + `css/landing.css` (~86 lines; standalone for the marketing page).
 - **Service worker:** `sw.js` at repo root (added in the post-09-05 audit). Bump `CACHE` const on every user-visible app change so installed PWAs invalidate on next online activation. Current version: `couch-v47-pickem` (auto-bumped via `bash scripts/deploy.sh <short-tag>`; see RUNBOOK §H).
-- **Backend:** Firebase Firestore (project `queuenight-84044`) for real-time family sync; Cloud Functions in sibling `queuenight/functions/` for push notifications (watchparty + intent + veto) and Trakt OAuth token exchange.
+- **Backend:** Firebase Firestore (project `queuenight-84044`) for real-time family sync; Cloud Functions in sibling `../couch-deploy/functions/` (legacy junction: `C:\Users\nahde\queuenight\functions\`) for push notifications (watchparty + intent + veto) and Trakt OAuth token exchange.
 - **Third-party data:** TMDB REST v3 for metadata/providers; Trakt API for watch-history sync.
-- **Delivery:** Firebase Hosting (deploy via sibling `queuenight/public/` mirror). PWA manifest inline as data URL in app.html. iOS/Android icon set wired.
+- **Delivery:** Firebase Hosting (deploy via sibling `../couch-deploy/public/` mirror). iOS App Store WKWebView wrapper lives in sibling `../couch-ios/` (Codemagic CI). PWA manifest inline as data URL in app.html. iOS/Android icon set wired.
 
 ## ⚠ Token cost — read only what you need
 
@@ -67,7 +67,7 @@
 - ✓ Read `.planning/PROJECT.md` and `.planning/ROADMAP.md` before proposing work
 - ✓ Write atomic Firestore updates; respect existing per-family nesting
 - ✓ Test on mobile Safari (PWA + iOS home-screen use is the primary surface)
-- ✓ Deploy via `bash scripts/deploy.sh [<short-tag>]` from couch repo root (Phase 13 / OPS-13-02). Script handles BUILD_DATE auto-stamp + optional `sw.js` CACHE bump + Sentry DSN guard + mirror to `queuenight/public/` + `firebase deploy --only hosting`. Cloud Functions deploy separately: `firebase deploy --only functions` from the sibling `queuenight/` repo. See RUNBOOK §H for the canonical deploy walkthrough.
+- ✓ Deploy via `bash scripts/deploy.sh [<short-tag>]` from couch repo root (Phase 13 / OPS-13-02). Script handles BUILD_DATE auto-stamp + optional `sw.js` CACHE bump + Sentry DSN guard + mirror to `../couch-deploy/public/` + `firebase deploy --only hosting`. Cloud Functions deploy separately: `firebase deploy --only functions` from the sibling `../couch-deploy/` repo (or via the `C:\Users\nahde\queuenight` junction). See RUNBOOK §H for the canonical deploy walkthrough.
 - ✓ When you ship a user-visible change that affects the app shell, bump `CACHE` in `sw.js` (auto-bumped if you pass a short-tag arg to `deploy.sh`, e.g. `bash scripts/deploy.sh 33.4-fix`). Skipping this step is why iOS cache-bust procedure was previously needed for UATs.
 - ✗ Don't introduce a bundler or build step — no webpack/vite/rollup
 - ✗ Don't move TMDB key / Firebase config server-side

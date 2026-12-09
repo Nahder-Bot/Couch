@@ -24,30 +24,39 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# Review fix HIGH-4: env-var-with-default. Set COUCH_DEPLOY_PATH in your shell profile
-# if your deploy-mirror clone is not at ../../couch-deploy relative to this repo.
-# Legacy QUEUENIGHT_PATH still accepted with a deprecation warning (rename happened 2026-04-26).
+# Review fix HIGH-4 + 2026-12-09 _Side_Projects/Couch consolidation:
+# Set COUCH_DEPLOY_PATH in your shell profile if your deploy-mirror clone lives outside
+# the consolidated ../couch-deploy sibling folder.
+# Legacy QUEUENIGHT_PATH is still accepted with a deprecation warning.
 if [ -n "${QUEUENIGHT_PATH:-}" ] && [ -z "${COUCH_DEPLOY_PATH:-}" ]; then
   echo "WARN: QUEUENIGHT_PATH is deprecated -- rename to COUCH_DEPLOY_PATH in your shell profile." >&2
   COUCH_DEPLOY_PATH="${QUEUENIGHT_PATH}"
 fi
-COUCH_DEPLOY_ROOT_RAW="${COUCH_DEPLOY_PATH:-${REPO_ROOT}/../../couch-deploy}"
-# If env-var unset and the new-name path doesn't exist, fall back to the legacy queuenight/
-# path so deploy.sh keeps working before the user renames the directory.
-if [ -z "${COUCH_DEPLOY_PATH:-}" ] && [ ! -d "${COUCH_DEPLOY_ROOT_RAW}" ]; then
-  LEGACY_PATH="${REPO_ROOT}/../../queuenight"
-  if [ -d "${LEGACY_PATH}" ]; then
-    echo "WARN: ${COUCH_DEPLOY_ROOT_RAW} not found; falling back to legacy ${LEGACY_PATH}." >&2
-    echo "      Rename it to couch-deploy when convenient (the rename is purely cosmetic)." >&2
-    COUCH_DEPLOY_ROOT_RAW="${LEGACY_PATH}"
+if [ -n "${COUCH_DEPLOY_PATH:-}" ]; then
+  if [ ! -d "${COUCH_DEPLOY_PATH}" ]; then
+    echo "ERROR: explicit COUCH_DEPLOY_PATH/QUEUENIGHT_PATH does not exist: ${COUCH_DEPLOY_PATH}" >&2
+    exit 1
   fi
-fi
-# Resolve to absolute path; fail loudly if the resolved directory does not exist.
-if [ ! -d "${COUCH_DEPLOY_ROOT_RAW}" ]; then
-  echo "ERROR: deploy-mirror repo not found at: ${COUCH_DEPLOY_ROOT_RAW}" >&2
-  echo "       Either set COUCH_DEPLOY_PATH in your shell or clone the deploy mirror at ../../couch-deploy" >&2
-  echo "       relative to the couch repo root. (Review fix HIGH-4.)" >&2
-  exit 1
+  COUCH_DEPLOY_ROOT_RAW="${COUCH_DEPLOY_PATH}"
+else
+  COUCH_DEPLOY_ROOT_RAW=""
+  for CAND in \
+    "${REPO_ROOT}/../couch-deploy" \
+    "${REPO_ROOT}/../queuenight" \
+    "${REPO_ROOT}/../../couch-deploy" \
+    "${REPO_ROOT}/../../queuenight" \
+    "${HOME}/couch-deploy" \
+    "${HOME}/queuenight"; do
+    if [ -d "${CAND}" ]; then
+      COUCH_DEPLOY_ROOT_RAW="${CAND}"
+      break
+    fi
+  done
+  if [ -z "${COUCH_DEPLOY_ROOT_RAW}" ]; then
+    echo "ERROR: deploy-mirror repo not found (checked ../couch-deploy, ../../couch-deploy, ~/couch-deploy, and legacy queuenight paths)." >&2
+    echo "       Either place couch-deploy beside this repo at ../couch-deploy or set COUCH_DEPLOY_PATH." >&2
+    exit 1
+  fi
 fi
 COUCH_DEPLOY_ROOT="$(cd "${COUCH_DEPLOY_ROOT_RAW}" && pwd)"
 

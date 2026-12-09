@@ -47,7 +47,8 @@ function eqContains(label, fileContent, needle) {
 }
 
 const COUCH_ROOT = path.resolve(__dirname, '..');
-const QN_FUNCTIONS = path.resolve(__dirname, '..', '..', '..', 'queuenight', 'functions');
+const { resolveCouchDeploy } = require('./resolve-deploy-path.cjs');
+const QN_FUNCTIONS = resolveCouchDeploy().functionsDir || path.resolve(__dirname, '..', '..', 'couch-deploy', 'functions');
 
 // Suppress unused-import warnings for helpers not yet referenced in this wave.
 void eqObj;

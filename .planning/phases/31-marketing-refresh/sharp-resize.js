@@ -3,7 +3,7 @@ const sharp = require('C:/Users/nahde/AppData/Local/Temp/img-opt/node_modules/sh
 const fs = require('fs');
 const path = require('path');
 const RAW = 'C:/Users/nahde/claude-projects/phase-31-raw';
-const REPO = 'C:/Users/nahde/claude-projects/couch';
+const REPO = path.resolve(__dirname, '..', '..', '..');
 
 const targets = [
   { src: 'tonight-couch-viz.png',   dst: 'marketing/tonight-couch-viz.png' },

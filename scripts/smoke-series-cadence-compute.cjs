@@ -11,10 +11,12 @@
 // then into queuenight/functions/src/. Verified at planning time.
 
 const path = require('path');
+const { resolveCouchDeploy } = require('./resolve-deploy-path.cjs');
 
-const HELPER_PATH = path.resolve(
-  __dirname, '..', '..', '..', 'queuenight', 'functions', 'src', 'computeNextFireAt.js'
-);
+const deployInfo = resolveCouchDeploy();
+const HELPER_PATH = deployInfo.functionsDir
+  ? path.join(deployInfo.functionsDir, 'src', 'computeNextFireAt.js')
+  : path.resolve(__dirname, '..', '..', 'couch-deploy', 'functions', 'src', 'computeNextFireAt.js');
 
 let passed = 0;
 let failed = 0;

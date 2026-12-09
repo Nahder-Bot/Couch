@@ -60,7 +60,8 @@ function readIfExists(p) {
 }
 
 const COUCH_ROOT = path.resolve(__dirname, '..');
-const QN_FUNCTIONS = path.resolve(__dirname, '..', '..', '..', 'queuenight', 'functions');
+const { resolveCouchDeploy } = require('./resolve-deploy-path.cjs');
+const QN_FUNCTIONS = resolveCouchDeploy().functionsDir || path.resolve(__dirname, '..', '..', 'couch-deploy', 'functions');
 const PICKEM_PATH = path.resolve(COUCH_ROOT, 'js', 'pickem.js');
 
 // Suppress unused-import warnings for symbols exposed for downstream Plan 02-06 use.

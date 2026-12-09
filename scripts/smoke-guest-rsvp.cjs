@@ -123,7 +123,8 @@ void eqObj;
 const path = require('path');
 const fs = require('fs');
 const COUCH_ROOT = path.resolve(__dirname, '..');
-const QN_FUNCTIONS = path.resolve(__dirname, '..', '..', '..', 'queuenight', 'functions');
+const { resolveCouchDeploy } = require('./resolve-deploy-path.cjs');
+const QN_FUNCTIONS = resolveCouchDeploy().functionsDir || path.resolve(__dirname, '..', '..', 'couch-deploy', 'functions');
 
 function readIfExists(p) {
   try { return fs.readFileSync(p, 'utf8'); } catch (e) { return null; }
