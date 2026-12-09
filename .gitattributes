@@ -1,0 +1,2 @@
+# Enforce Unix LF line endings on shell scripts even when Windows core.autocrlf=true
+*.sh text eol=lf
