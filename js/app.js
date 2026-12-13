@@ -171,9 +171,27 @@ function deactivateFocusTrap() {
 //   - users who previously dismissed (localStorage flag)
 // Called from showApp() so the nudge only ever appears post-sign-in (never
 // on the landing page or pre-auth screens).
+function isIosPwaShell() {
+  try {
+    return typeof navigator !== 'undefined'
+      && typeof navigator.userAgent === 'string'
+      && navigator.userAgent.includes('PWAShell');
+  } catch (_) {
+    return false;
+  }
+}
+
+function safeCssUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed) && !trimmed.startsWith('/')) return '';
+  return escapeHtml(trimmed.replace(/['"()\\\n\r]/g, ''));
+}
+
 function maybeShowIosPwaNudge() {
   try {
     if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+    if (isIosPwaShell()) return;
     const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
     const isStandalone = window.navigator.standalone === true;
     const isChromeIos = /CriOS/.test(navigator.userAgent);
@@ -1703,6 +1721,7 @@ async function isThisDeviceSubscribed() {
 // Detect iOS Safari in a non-PWA context. iOS web push requires "Add to Home Screen" first —
 // if you try to subscribe from a regular Safari tab, permission calls fail silently.
 function isIosNeedsInstall() {
+  if (isIosPwaShell()) return false;
   const ua = navigator.userAgent;
   const isIos = /iPad|iPhone|iPod/.test(ua) && !window.MSStream;
   if (!isIos) return false;
@@ -3478,6 +3497,10 @@ function authErrorToast(e, fallback) {
 }
 
 window.handleSigninGoogle = async function() {
+  if (isIosPwaShell()) {
+    flashToast('Use Continue with Apple or Email inside the iOS app.', { kind: 'info' });
+    return;
+  }
   try { haptic('light'); await signInWithGoogle(); /* redirect takes over */ }
   catch(e) { console.error('[signin][google]', e); authErrorToast(e, "Couldn't start Google sign-in. Try again?"); }
 };
@@ -3545,6 +3568,11 @@ function showPreAuthScreen(id) {
     const el = document.getElementById(sid);
     if (el) el.style.display = (sid === id) ? 'block' : 'none';
   });
+  // Inside iOS WKWebView (PWAShell), Google OAuth fails with disallowed_useragent — hide Google Sign-In.
+  if (id === 'signin-screen' && isIosPwaShell()) {
+    const googleBtn = document.getElementById('signin-google');
+    if (googleBtn) googleBtn.style.display = 'none';
+  }
   // app-shell is always hidden during pre-auth
   const shell = document.getElementById('app-shell');
   if (shell) shell.style.display = 'none';
@@ -5550,6 +5578,11 @@ async function boot() {
   // Pre-load saved groups from localStorage for instant paint (will be overwritten by Firestore snapshot).
   state.groups = loadSavedGroups();
 
+  if (isIosPwaShell()) {
+    const googleBtn = document.getElementById('signin-google');
+    if (googleBtn) googleBtn.style.display = 'none';
+  }
+
   // Only paint the sign-in screen when we're SURE the user is signed out. After bootstrapAuth's
   // getRedirectResult resolves, auth.currentUser is synchronously populated from persistence —
   // so when it's non-null we skip the pre-auth paint entirely and let onAuthStateChangedCouch
@@ -5613,7 +5646,7 @@ function showApp() {
   const pill = document.getElementById('group-pill');
   if (pill) {
     const icon = {family:'👨‍👩‍👧', crew:'🎬', duo:'🫶'}[currentMode()] || '👥';
-    pill.innerHTML = `<span class="gp-icon">${icon}</span><span class="gp-name">${state.group?.name||state.familyCode}</span><span class="gp-caret">▾</span>`;
+    pill.innerHTML = `<span class="gp-icon">${icon}</span><span class="gp-name">${escapeHtml(state.group?.name||state.familyCode)}</span><span class="gp-caret">▾</span>`;
   }
   document.getElementById('share-url').value = location.href + ' (code: ' + state.familyCode + ')';
   applyModeLabels();
@@ -16265,6 +16298,8 @@ function hideOnboarding() {
     const step = document.getElementById('onboarding-step-' + i);
     if (step) step.style.display = 'none';
   }
+  const legacyBg = document.getElementById('onboard-modal-bg');
+  if (legacyBg) legacyBg.classList.remove('on');
 }
 
 window.nextOnboardingStep = function() {
@@ -16606,17 +16641,64 @@ window.pauseSeries = async function(id) {
   }
 };
 
+// Pure DST-aware next-fire computation mirroring functions/src/computeNextFireAt.js
+// so series create/edit/resume store the true next scheduled slot instead of Date.now().
+function computeNextSeriesFireAt(daysOfWeek, timeOfDayHHMM, timezone, nowMs) {
+  try {
+    if (!Array.isArray(daysOfWeek) || daysOfWeek.length === 0) return null;
+    if (typeof timeOfDayHHMM !== 'string' || !/^[0-2][0-9]:[0-5][0-9]$/.test(timeOfDayHHMM)) return null;
+    const tz = (typeof timezone === 'string' && timezone) ? timezone : 'UTC';
+    const t = (typeof nowMs === 'number') ? nowMs : Date.now();
+    const [hh, mm] = timeOfDayHHMM.split(':').map(Number);
+    const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const tzOffsetFor = (utcMs) => {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        hour12: false
+      }).formatToParts(new Date(utcMs));
+      const get = (type) => Number(parts.find(p => p.type === type).value);
+      const hour = get('hour') === 24 ? 0 : get('hour');
+      const wallUtc = Date.UTC(get('year'), get('month') - 1, get('day'), hour, get('minute'), get('second'));
+      return utcMs - wallUtc;
+    };
+    for (let dayOffset = 0; dayOffset < 8; dayOffset++) {
+      const probe = new Date(t + dayOffset * DAY_MS);
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        weekday: 'short',
+        year: 'numeric', month: '2-digit', day: '2-digit'
+      }).formatToParts(probe);
+      const dow = WEEKDAYS.indexOf(parts.find(p => p.type === 'weekday').value);
+      if (dow < 0 || !daysOfWeek.includes(dow)) continue;
+      const y = Number(parts.find(p => p.type === 'year').value);
+      const mo = Number(parts.find(p => p.type === 'month').value);
+      const d = Number(parts.find(p => p.type === 'day').value);
+      const utcGuess = Date.UTC(y, mo - 1, d, hh, mm);
+      const fireAt = utcGuess + tzOffsetFor(utcGuess);
+      if (fireAt > t) return fireAt;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 window.resumeSeries = async function(id) {
   if (!id) return;
   if (guardReadOnlyWrite()) return;
   try {
-    // Set nextFireAt to now (effectively in past) so the materializer CF recomputes the
-    // real next fire via computeNextFireAt on next tick (every 6h per Plan 16-03).
+    const existing = (state.series || []).find(s => s && s.id === id);
+    const computedNext = existing
+      ? computeNextSeriesFireAt(existing.daysOfWeek, existing.timeOfDay, existing.timezone, Date.now())
+      : null;
     await updateDoc(seriesRef(id), {
       ...writeAttribution(),
       status: 'active',
       pausedAt: null,
-      nextFireAt: Date.now()
+      nextFireAt: computedNext || Date.now()
     });
     flashToast('Series resumed.');
   } catch(e) {
@@ -16916,14 +16998,15 @@ window.saveSeriesEdit = async function() {
   })();
 
   // Build update payload — only allowlisted fields (rules enforce — plan 16-01 D6.3)
+  const sortedDays = ed.daysOfWeek.slice().sort((a,b) => a-b);
+  const computedNextFireAt = computeNextSeriesFireAt(sortedDays, timeOfDay, timezone, Date.now());
   const update = {
-    daysOfWeek: ed.daysOfWeek.slice().sort((a,b) => a-b),
+    daysOfWeek: sortedDays,
     timeOfDay,
     timezone,
     memberUids,
-    // Reset nextFireAt to now — materializer CF will compute the real next fire on next 6h tick.
-    // Per CONTEXT: "On save: recompute nextFireAt from new cadence."
-    nextFireAt: Date.now(),
+    // Compute the true next scheduled cadence slot immediately (prevents bogus Day-0 phantom wps).
+    nextFireAt: computedNextFireAt || Date.now(),
     ...writeAttribution()
   };
 
@@ -17109,6 +17192,8 @@ window.confirmStartSeries = async function() {
 
   const id = 'series_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
 
+  const sortedDays = ed.daysOfWeek.slice().sort((a,b) => a-b);
+  const computedNextFireAt = computeNextSeriesFireAt(sortedDays, timeOfDay, timezone, Date.now());
   const series = {
     id,
     familyCode: state.familyCode,
@@ -17118,12 +17203,12 @@ window.confirmStartSeries = async function() {
     titleType: ed.titleType,
     titleId: ed.titleType === 'tv' ? ed.titleId : null,
     titleName: ed.titleType === 'tv' ? ed.titleName : null,
-    daysOfWeek: ed.daysOfWeek.slice().sort((a,b) => a-b),
+    daysOfWeek: sortedDays,
     timeOfDay,
     timezone,
     memberUids,
     status: 'active',
-    nextFireAt: Date.now(),    // past — materializer CF computes real next fire on next 6h tick
+    nextFireAt: computedNextFireAt || Date.now(),
     ...writeAttribution()
   };
 
@@ -17489,10 +17574,8 @@ window.toggleOnboardSeed = function(id) {
   else onboardSelectedSeeds.add(id);
   renderOnboard();
 };
-window.skipOnboarding = function() {
-  localStorage.setItem('qn_onboarded', '1');
-  document.getElementById('onboard-modal-bg').classList.remove('on');
-};
+// Note: window.skipOnboarding is owned by Phase 9's handler above (which closes both
+// #onboarding-overlay and #onboard-modal-bg and persists seenOnboarding:true).
 window.finishOnboarding = async function() {
   localStorage.setItem('qn_onboarded', '1');
   const btn = document.querySelector('#onboard-content .onboard-footer .primary');
@@ -18539,11 +18622,14 @@ function renderLists() {
   el.innerHTML = visible.map(l => {
     const titleIds = l.titleIds || [];
     const titles = titleIds.map(id => state.titles.find(t => t.id === id)).filter(Boolean).slice(0,6);
-    const posters = titles.map(t => `<div class="list-mini-poster" style="background-image:url('${t.poster||''}')"></div>`).join('');
+    const posters = titles.map(t => {
+      const url = safeCssUrl(t.poster);
+      return `<div class="list-mini-poster" style="${url ? `background-image:url('${url}')` : ''}"></div>`;
+    }).join('');
     const owner = state.members.find(m => m.id === l.ownerId);
-    return `<div class="list-card" onclick="openList('${l.id}')">
-      <div class="list-name">${l.name}</div>
-      <div class="list-meta">${titleIds.length} titles · by ${owner?owner.name:'Unknown'}${l.scope === 'private' ? ' · Private' : ''}</div>
+    return `<div class="list-card" onclick="openList('${escapeHtml(l.id)}')">
+      <div class="list-name">${escapeHtml(l.name)}</div>
+      <div class="list-meta">${titleIds.length} titles · by ${escapeHtml(owner?owner.name:'Unknown')}${l.scope === 'private' ? ' · Private' : ''}</div>
       ${posters?`<div class="list-posters">${posters}</div>`:''}
     </div>`;
   }).join('');
@@ -18576,16 +18662,19 @@ window.openList = function(listId) {
   const content = document.getElementById('list-modal-content');
   content.innerHTML = `
     <button type="button" class="modal-x-btn" data-action="close" aria-label="Close" onclick="closeListModal()"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5l-10 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-    <h3>${l.name}</h3>
-    <div class="meta">${titles.length} titles · by ${owner?owner.name:'Unknown'}${l.scope === 'private' ? ' · Private' : ' · Visible to family'}</div>
+    <h3>${escapeHtml(l.name)}</h3>
+    <div class="meta">${titles.length} titles · by ${escapeHtml(owner?owner.name:'Unknown')}${l.scope === 'private' ? ' · Private' : ' · Visible to family'}</div>
     <div style="margin-top:14px;max-height:50vh;overflow-y:auto;">
-      ${titles.length ? titles.map(t => `<div style="display:flex;gap:10px;padding:8px;background:var(--bg-2);border-radius:8px;margin-bottom:6px;align-items:center;">
-        <div class="continue-poster" style="background-image:url('${t.poster||''}')"></div>
-        <div style="flex:1;"><div class="continue-name">${t.name}</div><div class="continue-sub">${t.year||''} · ${t.kind||''}</div></div>
-        ${isMine?`<button class="diary-delete" aria-label="Remove from list" onclick="removeFromList('${t.id}')">✕</button>`:''}
-      </div>`).join('') : '<div style="font-size:var(--t-meta);color:var(--ink-dim);font-style:italic;padding:10px;">Empty. Add titles from their detail page.</div>'}
+      ${titles.length ? titles.map(t => {
+        const url = safeCssUrl(t.poster);
+        return `<div style="display:flex;gap:10px;padding:8px;background:var(--bg-2);border-radius:8px;margin-bottom:6px;align-items:center;">
+        <div class="continue-poster" style="${url ? `background-image:url('${url}')` : ''}"></div>
+        <div style="flex:1;"><div class="continue-name">${escapeHtml(t.name)}</div><div class="continue-sub">${escapeHtml(t.year||'')} · ${escapeHtml(t.kind||'')}</div></div>
+        ${isMine?`<button class="diary-delete" aria-label="Remove from list" onclick="removeFromList('${escapeHtml(t.id)}')">✕</button>`:''}
+      </div>`;
+      }).join('') : '<div style="font-size:var(--t-meta);color:var(--ink-dim);font-style:italic;padding:10px;">Empty. Add titles from their detail page.</div>'}
     </div>
-    ${isMine?`<button class="pill" onclick="deleteList('${l.id}')" style="width:100%;margin-top:10px;color:var(--bad);">Delete list</button>`:''}
+    ${isMine?`<button class="pill" onclick="deleteList('${escapeHtml(l.id)}')" style="width:100%;margin-top:10px;color:var(--bad);">Delete list</button>`:''}
     <button class="modal-close" onclick="closeListModal()" style="margin-top:8px;">Close</button>
   `;
   document.getElementById('list-modal-bg').classList.add('on');

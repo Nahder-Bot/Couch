@@ -478,16 +478,34 @@ service cloud.firestore {
             && !('managedBy' in request.resource.data)
           )
           // Branch B — sub-profile create by existing family member
+          // Disallow elevated privilege flags on sub-profile create unless owner/parent.
           || (
             isMemberOfFamily(familyCode)
             && !('uid' in request.resource.data)
             && request.resource.data.managedBy == uid()
+            && (
+              isParentOfFamily(familyCode)
+              || (
+                (!('isParent' in request.resource.data) || request.resource.data.isParent == false)
+                && !request.resource.data.keys().hasAny(['isAdult', 'maxTier', 'bracket'])
+              )
+            )
           )
           // Branch C — existing authed member adds a new self-uid member doc
+          // === SECURITY FIX C-1 (create parity) — block self-elevation ===
+          // Mirror the C-1 update guard: disallow privilege fields (isParent,
+          // isAdult, maxTier, bracket, isKid) and enforce a strict profile-field
+          // allowlist so a member cannot self-create an admin/parent record.
           || (
             isMemberOfFamily(familyCode)
             && request.resource.data.uid == uid()
             && !('managedBy' in request.resource.data)
+            && !request.resource.data.keys().hasAny(['isParent', 'isAdult', 'maxTier', 'bracket', 'isKid'])
+            && request.resource.data.keys().hasOnly([
+              'id', 'uid', 'name', 'color', 'age', 'avatar', 'avatarUrl',
+              'createdAt', 'joinedAt', 'lastActiveAt', 'seenOnboarding',
+              'notificationPrefs', 'tracksWith'
+            ])
           )
         );
 

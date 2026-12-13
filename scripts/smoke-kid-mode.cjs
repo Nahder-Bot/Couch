@@ -24,7 +24,7 @@
 // ---- Mirror of js/constants.js RATING_TIERS + tierFor ----
 const RATING_TIERS = {
   'G':1,'PG':2,'PG-13':3,'R':4,'NC-17':5,'NR':3,'UR':3,
-  'TV-Y':1,'TV-Y7':1,'TV-G':1,'TV-PG':2,'TV-14':3,'TV-MA':5
+  'TV-Y':1,'TV-Y7':1,'TV-G':1,'TV-PG':2,'TV-14':3,'TV-MA':4
 };
 function tierFor(rating) { return RATING_TIERS[rating] || null; }
 
@@ -65,7 +65,7 @@ function check(label, actual, expected) {
 const titlePG = { id: 'pg-title', rating: 'PG' };          // tier 2
 const titlePG13 = { id: 'pg13-title', rating: 'PG-13' };   // tier 3
 const titleR = { id: 'r-title', rating: 'R' };             // tier 4
-const titleTVMA = { id: 'tvma-title', rating: 'TV-MA' };   // tier 5
+const titleTVMA = { id: 'tvma-title', rating: 'TV-MA' };   // tier 4
 const titleNoRating = { id: 'unrated-title', rating: null };
 
 // ---- Tests ----
@@ -112,7 +112,7 @@ check('D1 TV-Y passes (tier 1)', passesKidModeGate({ id: 'tvy', rating: 'TV-Y' }
 check('D2 TV-G passes (tier 1)', passesKidModeGate({ id: 'tvg', rating: 'TV-G' }), true);
 check('D3 TV-PG passes (tier 2 = cap)', passesKidModeGate({ id: 'tvpg', rating: 'TV-PG' }), true);
 check('D4 TV-14 BLOCKED (tier 3)', passesKidModeGate({ id: 'tv14', rating: 'TV-14' }), false);
-check('D5 TV-MA BLOCKED (tier 5)', passesKidModeGate({ id: 'tvma', rating: 'TV-MA' }), false);
+check('D5 TV-MA BLOCKED (tier 4)', passesKidModeGate({ id: 'tvma', rating: 'TV-MA' }), false);
 
 // ---- Result ----
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);

@@ -136,13 +136,13 @@
   <header>
     <a class="brand" href="/"><img src="/logo-h100.png" alt="Couch"></a>
     <h1>Privacy</h1>
-    <p class="meta">Effective 2026-05-07 &nbsp;·&nbsp; Last updated 2026-05-07</p>
+    <p class="meta">Effective 2026-05-07 &nbsp;·&nbsp; Last updated 2026-12-13</p>
   </header>
 
   <p class="pull">Couch is a free family app for picking what to watch together. We don't run ads, we don't sell data, and we don't share your activity with anyone outside the small list of services named below. Your couch isn't anyone's data.</p>
 
   <h2>1. What this covers</h2>
-  <p>This policy explains what Couch (the website at <a href="https://couchtonight.app">couchtonight.app</a>, the iOS app, the Android app, and the installable PWA) collects, why we collect it, and the third parties involved. By using Couch you agree to this policy alongside the <a href="/terms">Terms of Service</a>.</p>
+  <p>This policy explains what Couch — operated by <strong>Emerald Pyre LLC</strong> (<a href="https://emeraldpyre.com" target="_blank" rel="noopener">emeraldpyre.com</a>) across the website at <a href="https://couchtonight.app">couchtonight.app</a>, the iOS app, the Android app, and the installable PWA — collects, why we collect it, and the third parties involved. By using Couch you agree to this policy alongside the <a href="/terms">Terms of Service</a>.</p>
 
   <h2>2. The short version</h2>
   <table>
@@ -152,8 +152,10 @@
       <tr><td>Your family code, members, votes, queue, watchparties, pick'em picks</td><td>Firestore (Google Cloud)</td><td>You + your family + Couch</td></tr>
       <tr><td>Movie/show metadata (titles, posters, runtimes, where-to-watch)</td><td>Fetched from TMDB</td><td>TMDB sees your IP at fetch time</td></tr>
       <tr><td>Watch history sync (optional)</td><td>Trakt (your account)</td><td>Trakt — only if you explicitly connect</td></tr>
+      <tr><td>Sports schedules &amp; scores for Pick'em</td><td>Fetched from TheSportsDB &amp; Jolpica F1</td><td>Public sports metadata only; no Couch account data shared</td></tr>
+      <tr><td>Web typography (fonts)</td><td>Loaded by your browser from Google Fonts</td><td>Google sees your IP &amp; standard browser headers when loading font files</td></tr>
       <tr><td>Crash + error reports (PII removed before send)</td><td>Sentry</td><td>Couch only</td></tr>
-      <tr><td>Push notifications</td><td>Firebase Cloud Messaging + Apple Push / web-push providers</td><td>Apple / Google for delivery</td></tr>
+      <tr><td>Web Push notifications (opt-in)</td><td>Firebase Cloud Messaging + browser Web Push providers</td><td>Browser push provider for delivery</td></tr>
       <tr><td class="never">Anything we sell to advertisers or data brokers</td><td class="never">—</td><td class="never">Never</td></tr>
       <tr><td class="never">Location, contacts, browsing history outside Couch</td><td class="never">—</td><td class="never">Never collected</td></tr>
     </tbody>
@@ -190,8 +192,14 @@
   <h3>Sentry (crash + error reports)</h3>
   <p>When Couch crashes or hits an unexpected error, we send a diagnostic report to Sentry. Before sending, we strip the user ID, email, family codes, and any tokens from the URL. The report contains the JavaScript stack trace, the page URL (with sensitive parameters redacted), and the browser/OS string. We use these reports to fix bugs. We do not use Sentry for analytics, behavioral tracking, or session replay. See <a href="https://sentry.io/privacy/" target="_blank" rel="noopener">Sentry Privacy</a>.</p>
 
-  <h3>Push notification delivery</h3>
-  <p>Push notifications about watchparties, intent matches, vetoes, and similar events are delivered by Firebase Cloud Messaging (which uses Apple Push Notification service on iOS and Google Cloud Messaging on Android). To deliver a notification, the platform receives a notification token associated with your device — not the contents of your account. You can turn notifications off entirely in your device settings or per-event in Account → Notifications.</p>
+  <h3>TheSportsDB &amp; Jolpica F1 (sports metadata)</h3>
+  <p>For Pick'em sports schedules, matchups, and scores, Couch uses <a href="https://www.thesportsdb.com/" target="_blank" rel="noopener">TheSportsDB</a> (team sports schedule/score metadata) and <a href="https://api.jolpi.ca/" target="_blank" rel="noopener">Jolpica F1</a> (Formula 1 schedule and results metadata). Only public sports event data is retrieved — we do not send your account details, family codes, or picks to either service.</p>
+
+  <h3>Google Fonts</h3>
+  <p>Couch loads web typography from <a href="https://fonts.google.com/" target="_blank" rel="noopener">Google Fonts</a> directly in your browser. When font files are requested, Google receives your IP address and standard browser headers. See <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google Privacy Policy</a>.</p>
+
+  <h3>Web Push notification delivery</h3>
+  <p>Opt-in Web Push notifications about watchparties, intent matches, vetoes, and similar events are delivered through Firebase Cloud Messaging and your browser's Web Push service (native iOS app push is not currently active). To deliver a Web Push notification, the push service receives a browser push token associated with your device — not the contents of your account. You can turn notifications off entirely in your browser or device settings, or per-event in Account → Notifications.</p>
 
   <h2>6. What we don't do</h2>
   <ul>
@@ -212,7 +220,7 @@
   <p>Open Couch → Account. Most of what we have about you is visible there: your email, display name, the families you belong to, your queue, your watch history (if Trakt is connected), and your notification preferences.</p>
 
   <h3>Delete your account</h3>
-  <p>Account → Delete account. Self-serve, no waiting. We immediately mark your account as deleted, remove your name from family rosters, and a scheduled job permanently removes your data within 30 days. Family data you helped create (votes, watchparty reactions, etc.) stays in the family's history because other members rely on it — but it's no longer associated with your name.</p>
+  <p>Open Account → Delete account to request deletion directly in the app. Your account enters a <strong>14-day grace period</strong> so you can cancel if you change your mind, after which our scheduled deletion pipeline permanently erases your personal data (completing within 30 days of your request). Family data you helped create (votes, watchparty reactions, etc.) may remain in the family's history because other members rely on it, stripped of your personal identifiers. For help or erasure questions, email <a href="mailto:support@couchtonight.app">support@couchtonight.app</a>.</p>
 
   <h3>Sign out</h3>
   <p>Account → Sign out. Your data stays put; you can sign back in anytime.</p>
@@ -231,7 +239,7 @@
   <p>Couch's backend runs on Google Cloud servers in the United States. If you use Couch from outside the US, your data is transferred to and processed in the US. By using Couch you consent to this transfer.</p>
 
   <h2>11. How long we keep data</h2>
-  <p>Account and family data is kept for as long as your account exists. When you delete your account, we erase your personal data within 30 days (some backups may persist for an additional 30 days before rolling off). Trakt OAuth tokens are deleted immediately on disconnect. Sentry crash reports are retained for 90 days.</p>
+  <p>Account and family data is kept for as long as your account exists. When you request account deletion, your account enters a 14-day grace period before permanent erasure completes within 30 days (some backups may persist for an additional 30 days before rolling off). Trakt OAuth tokens are deleted immediately on disconnect. Sentry crash reports are retained for 90 days.</p>
 
   <h2>12. Changes to this policy</h2>
   <p>If we change anything material, we'll update the "Last updated" date at the top and, when the change is significant, surface a notice in the app the next time you open it. The current version is always at <a href="https://couchtonight.app/privacy">couchtonight.app/privacy</a>.</p>
