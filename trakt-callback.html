@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Connecting Trakt — Couch</title>
+<style>
+  html,body{margin:0;padding:0;background:#14110f;color:#f5ede0;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+    min-height:100vh;display:flex;align-items:center;justify-content:center;
+    -webkit-font-smoothing:antialiased}
+  .wrap{text-align:center;padding:40px 20px;max-width:420px}
+  .logo{font-family:'Georgia','Times New Roman',serif;font-style:italic;
+    font-size:48px;font-weight:400;letter-spacing:-0.03em;line-height:1;
+    background:linear-gradient(135deg,#e8a04a 0%,#d97757 50%,#c54f63 100%);
+    -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+    background-clip:text;margin-bottom:32px}
+  .eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:0.22em;
+    color:#e8a04a;font-weight:700;margin-bottom:12px}
+  .headline{font-family:'Georgia','Times New Roman',serif;font-style:italic;
+    font-size:26px;font-weight:400;line-height:1.2;letter-spacing:-0.02em;
+    margin-bottom:8px}
+  .sub{font-size:14px;color:rgba(245,237,224,0.62);line-height:1.55;margin-bottom:24px}
+  .spinner{width:28px;height:28px;border:2px solid rgba(232,160,74,0.2);
+    border-top-color:#e8a04a;border-radius:50%;
+    animation:spin 0.8s linear infinite;margin:0 auto 20px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .error{color:#d96856}
+  .btn{display:inline-block;background:transparent;border:1px solid rgba(245,237,224,0.16);
+    color:#f5ede0;padding:10px 20px;border-radius:999px;font-size:14px;
+    font-weight:500;cursor:pointer;font-family:inherit;margin-top:8px;
+    text-decoration:none}
+  .btn:hover{border-color:rgba(232,160,74,0.5)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="logo">Couch</div>
+  <div id="content">
+    <div class="spinner"></div>
+    <div class="eyebrow">Connecting</div>
+    <div class="headline">Hooking up your Trakt account</div>
+    <div class="sub">This only takes a second. You can close this window if it sticks around.</div>
+  </div>
+</div>
+<script>
+(function(){
+  // Parse the auth code from the URL. Trakt appends it as ?code=... on success,
+  // or ?error=... on failure (e.g., if the user hits Cancel on the auth page).
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('code');
+  const error = params.get('error');
+  const state = params.get('state') || '';
+
+  function showError(msg, detail) {
+    const container = document.getElementById('content');
+    container.textContent = '';
+
+    const eyebrow = document.createElement('div');
+    eyebrow.className = 'eyebrow error';
+    eyebrow.textContent = 'Connection failed';
+    container.appendChild(eyebrow);
+
+    const headline = document.createElement('div');
+    headline.className = 'headline';
+    headline.textContent = String(msg || '');
+    container.appendChild(headline);
+
+    if (detail) {
+      const sub = document.createElement('div');
+      sub.className = 'sub';
+      sub.textContent = String(detail);
+      container.appendChild(sub);
+    }
+
+    const btn = document.createElement('a');
+    btn.className = 'btn';
+    btn.href = '/';
+    btn.textContent = 'Back to Couch';
+    container.appendChild(btn);
+  }
+
+  if (error) {
+    showError('Trakt declined the connection',
+      error === 'access_denied' ? 'Looks like you tapped Cancel.' : error);
+    return;
+  }
+  if (!code) {
+    showError('Missing authorization code',
+      'Trakt didn\'t send back what we needed. Try connecting again.');
+    return;
+  }
+
+  // Send the code to our opener (the main Couch window). Using postMessage so
+  // the main window can finish the token exchange itself — that way the token
+  // lands in the same tab that's already signed in to the family, and we don't
+  // have to try to figure out which user this is from the callback context.
+  try {
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage({ type: 'trakt-auth', code: code, state: state }, window.location.origin);
+      document.getElementById('content').innerHTML =
+        '<div class="eyebrow">Success</div>' +
+        '<div class="headline">You\'re connected</div>' +
+        '<div class="sub">You can close this window.</div>';
+      // Auto-close after a short beat so the user sees the success state briefly.
+      setTimeout(function(){ try { window.close(); } catch(e){} }, 1500);
+    } else {
+      // No opener? This can happen if the user navigated here directly or if
+      // the popup was broken out of (e.g., mobile Safari sometimes redirects
+      // in-place). In that case we stash the code in sessionStorage and redirect
+      // back to the app root; the main app will pick up the code on load.
+      sessionStorage.setItem('qn_trakt_code', code);
+      sessionStorage.setItem('qn_trakt_state', state);
+      window.location.replace('/');
+    }
+  } catch (e) {
+    showError('Something went sideways', e.message || 'Try again from the Account tab.');
+  }
+})();
+</script>
+</body>
+</html>
