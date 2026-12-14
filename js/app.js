@@ -31,6 +31,12 @@ import {
   initPhoneCaptcha, sendPhoneCode, resetPhoneCaptcha,
   signOutUser
 } from './auth.js';
+import {
+  initFamilyPlanner,
+  renderFamilyPlannerStrip,
+  refreshFamilyBellAndPopups,
+  expandSeriesOccurrences
+} from './family-planner.js';
 async function fetchTmdbExtras(mediaType, tmdbId) {
   const out = { trailerKey: null, rating: null, providers: [], rentProviders: [], buyProviders: [], providersChecked: true, providersSchemaVersion: 3, runtime: null };
   try {
@@ -511,7 +517,11 @@ const DEFAULT_NOTIFICATION_PREFS = Object.freeze({
   // === Phase 16 / CAL-16-06 — seriesReminder push category (DR-3 client place 1 of 2).
   // Mirror of queuenight NOTIFICATION_DEFAULTS. Default ON: fires only when
   // the user has created or been added to a recurring watchparty series.
-  seriesReminder: true
+  seriesReminder: true,
+  // Family Watch-Night Planner push categories
+  watchpartyChanged: true,
+  changeProposal: true,
+  rsvpReminder: true
 });
 
 // UI copy for each toggle — label shown in Settings + description hint.
@@ -569,7 +579,10 @@ const NOTIFICATION_EVENT_LABELS = Object.freeze({
   pickResults:       { label: "Pick'em results",                       hint: 'When games you picked finish.' },
   pickemSeasonReset: { label: "Pick'em season reset",                  hint: "When your league's season turns over." },
   // Phase 16 / CAL-16-06 — DR-3 client place 2 of 2
-  seriesReminder:    { label: 'Recurring watchparty reminder',         hint: 'Heads-up that a series instance is starting in 30 minutes.' }
+  seriesReminder:    { label: 'Recurring watchparty reminder',         hint: 'Heads-up that a series instance is starting in 30 minutes.' },
+  watchpartyChanged: { label: 'Watch night changes',                   hint: 'When a planned or recurring night is moved, swapped, or skipped.' },
+  changeProposal:    { label: 'Suggested changes',                     hint: 'When someone in the family suggests a different time or movie.' },
+  rsvpReminder:      { label: 'RSVP check-in reminders',               hint: 'Gentle nudges before a planned night if you are in, maybe, or have not answered.' }
 });
 
 // Phase 12 / POL-01 — UI key → server key alias map.
@@ -598,7 +611,11 @@ const NOTIF_UI_TO_SERVER_KEY = Object.freeze({
   couchPing:           'couchPing',
   // Phase 18 / D-20 — friendly-UI parity for titleAvailable. uiKey === serverKey
   // (no rename needed — post-Phase-12 keys keep server names).
-  titleAvailable:      'titleAvailable'
+  titleAvailable:      'titleAvailable',
+  seriesReminder:      'seriesReminder',
+  watchpartyChanged:   'watchpartyChanged',
+  changeProposal:      'changeProposal',
+  rsvpReminder:        'rsvpReminder'
 });
 
 // BRAND-voice copy per CONTEXT.md D-06. Sentence-case labels;
@@ -625,7 +642,11 @@ const NOTIF_UI_LABELS = Object.freeze({
   couchPing:           { label: "Couch nudges",               hint: "When someone on your couch wants you on the couch tonight." },
   // Phase 18 / D-20 — friendly-UI parity for titleAvailable. Copy mirrors
   // NOTIFICATION_EVENT_LABELS verbatim (single source of voice).
-  titleAvailable:      { label: "Newly watchable",            hint: "When a title in your queue lands on a service in your pack." }
+  titleAvailable:      { label: "Newly watchable",            hint: "When a title in your queue lands on a service in your pack." },
+  seriesReminder:      { label: "Recurring night reminders",  hint: "30-minute heads-up before a weekly family watch night." },
+  watchpartyChanged:   { label: "Watch night changes",        hint: "When someone moves, swaps, or skips a scheduled night." },
+  changeProposal:      { label: "Change suggestions",         hint: "When a family member proposes a new time or movie." },
+  rsvpReminder:        { label: "RSVP check-in reminders",    hint: "Gentle reminders before a planned night." }
 });
 
 const NOTIF_UI_DEFAULTS = Object.freeze({
@@ -650,8 +671,125 @@ const NOTIF_UI_DEFAULTS = Object.freeze({
   couchPing:           true,
   // Phase 18 / D-20 — friendly-UI parity default. Matches server-side
   // NOTIFICATION_DEFAULTS.titleAvailable = true (Plan 18-01).
-  titleAvailable:      true
+  titleAvailable:      true,
+  seriesReminder:      true,
+  watchpartyChanged:   true,
+  changeProposal:      true,
+  rsvpReminder:        true
 });
+
+// === Native iOS WKWebView FCM Push Bridge (couch-ios) ===
+// Connects JS <-> PushNotifications.swift so iPhones running the TestFlight / App Store
+// wrapper receive real APNs/FCM push notifications and deep-link straight to the event.
+function hasIosNativePush() {
+  try {
+    return !!(window.webkit && window.webkit.messageHandlers &&
+      window.webkit.messageHandlers['push-permission-request'] &&
+      window.webkit.messageHandlers['push-token']);
+  } catch (e) { return false; }
+}
+
+async function saveIosFcmToken(token) {
+  if (!token || typeof token !== 'string' || token === 'ERROR_GET_TOKEN') return false;
+  state.iosFcmToken = token;
+  try { localStorage.setItem('qn_ios_fcm_token', token); } catch (e) {}
+  if (!state.auth || !state.auth.uid) return false;
+  try {
+    const tokenHash = await hashString(token);
+    const payload = {
+      [`fcmTokens.${tokenHash}`]: {
+        token,
+        platform: 'ios',
+        ua: navigator.userAgent.slice(0, 160),
+        updatedAt: Date.now()
+      }
+    };
+    const groups = Array.isArray(state.groups) ? state.groups : [];
+    let savedAny = false;
+    if (groups.length > 0) {
+      for (const g of groups) {
+        const fc = g && (g.familyCode || g.code);
+        const mid = g && (g.memberId || g.myMemberId);
+        if (!fc || !mid) continue;
+        try {
+          await updateDoc(doc(db, 'families', fc, 'members', mid), payload);
+          savedAny = true;
+        } catch (e) { console.warn('[QN iOS push] save token failed for group', fc, e.message); }
+      }
+    }
+    if (!savedAny && state.me && state.familyCode) {
+      await updateDoc(doc(membersRef(), state.me.id), payload);
+      savedAny = true;
+    }
+    if (savedAny) qnLog('[QN iOS push] FCM token saved');
+    return savedAny;
+  } catch (e) {
+    console.warn('[QN iOS push] saveIosFcmToken failed:', e && e.message);
+    return false;
+  }
+}
+
+function initIosNativePushBridge() {
+  if (window._iosPushBridgeInit) return;
+  window._iosPushBridgeInit = true;
+
+  window.addEventListener('push-permission-state', (e) => {
+    const st = (e && e.detail) ? String(e.detail) : 'unknown';
+    state.iosPushState = st;
+    if (st === 'authorized' || st === 'provisional' || st === 'ephemeral') {
+      try { window.webkit.messageHandlers['push-token'].postMessage(''); } catch (_) {}
+    }
+    if (typeof updateNotifCard === 'function') updateNotifCard();
+  });
+
+  window.addEventListener('push-permission-request', (e) => {
+    const res = (e && e.detail) ? String(e.detail) : 'denied';
+    state.iosPushState = (res === 'granted') ? 'authorized' : 'denied';
+    if (res === 'granted') {
+      try { window.webkit.messageHandlers['push-token'].postMessage(''); } catch (_) {}
+      try { flashToast('Notifications enabled on this iPhone.', { kind: 'good' }); } catch (_) {}
+    } else {
+      try { flashToast('Notifications were not enabled. You can allow them in iPhone Settings.', { kind: 'warn' }); } catch (_) {}
+    }
+    if (typeof updateNotifCard === 'function') updateNotifCard();
+  });
+
+  window.addEventListener('push-token', (e) => {
+    const tok = (e && typeof e.detail === 'string') ? e.detail.trim() : '';
+    if (!tok || tok === 'ERROR_GET_TOKEN') return;
+    saveIosFcmToken(tok).then(() => {
+      if (typeof updateNotifCard === 'function') updateNotifCard();
+    });
+  });
+
+  window.addEventListener('push-notification', (e) => {
+    const info = (e && e.detail && typeof e.detail === 'object') ? e.detail : {};
+    if (typeof showForegroundPushPopup === 'function') {
+      try { showForegroundPushPopup(info); } catch (_) {}
+    }
+  });
+
+  window.addEventListener('push-notification-click', (e) => {
+    const info = (e && e.detail && typeof e.detail === 'object') ? e.detail : {};
+    const targetUrl = info.url || (info.data && info.data.url) || '/app';
+    if (typeof handleAppDeepLink === 'function') {
+      handleAppDeepLink(targetUrl);
+    }
+  });
+}
+initIosNativePushBridge();
+
+function syncIosPushStateOnBoot() {
+  if (!hasIosNativePush()) return;
+  try {
+    window.webkit.messageHandlers['push-permission-state'].postMessage('');
+  } catch (e) {}
+  // If we already have a token in memory/storage, ensure it's written to the active family doc.
+  const cached = state.iosFcmToken || (() => { try { return localStorage.getItem('qn_ios_fcm_token'); } catch (e) { return null; } })();
+  if (cached && state.me && state.familyCode) {
+    saveIosFcmToken(cached);
+  }
+}
 
 // Convert a base64url string (what VAPID keys look like) to the Uint8Array the Push API expects.
 function urlBase64ToUint8Array(base64String) {
@@ -701,6 +839,24 @@ async function subscribeToPush() {
 // devices kept receiving pushes after sign-out / unsubscribe). Now iterates state.groups
 // so every family's member doc gets the field removed.
 async function unsubscribeFromPush() {
+  // Also prune native iOS FCM token if present
+  try {
+    const tok = state.iosFcmToken || (() => { try { return localStorage.getItem('qn_ios_fcm_token'); } catch (e) { return null; } })();
+    if (tok && tok !== 'ERROR_GET_TOKEN') {
+      const tokenHash = await hashString(tok);
+      const groups = Array.isArray(state.groups) ? state.groups : [];
+      if (groups.length > 0) {
+        for (const g of groups) {
+          const fc = g && (g.familyCode || g.code);
+          const mid = g && (g.memberId || g.myMemberId);
+          if (!fc || !mid) continue;
+          try { await updateDoc(doc(db, 'families', fc, 'members', mid), { [`fcmTokens.${tokenHash}`]: deleteField() }); } catch (e) {}
+        }
+      } else if (state.me && state.familyCode) {
+        try { await updateDoc(doc(membersRef(), state.me.id), { [`fcmTokens.${tokenHash}`]: deleteField() }); } catch (e) {}
+      }
+    }
+  } catch (e) {}
   if (!('serviceWorker' in navigator)) return;
   try {
     const reg = await navigator.serviceWorker.ready;
@@ -1814,6 +1970,55 @@ window.updateNotifCard = async function() {
   const status = document.getElementById('notif-status');
   const btn = document.getElementById('notif-enable-btn');
   if (!card || !status || !btn) return;
+
+  // Native iOS app path (WKWebView bridge in couch-ios)
+  if (hasIosNativePush()) {
+    card.style.display = '';
+    btn.style.display = '';
+    const iosSt = state.iosPushState;
+    if (!iosSt) {
+      try { window.webkit.messageHandlers['push-permission-state'].postMessage(''); } catch (e) {}
+    }
+    if (iosSt === 'authorized' || iosSt === 'provisional' || iosSt === 'ephemeral') {
+      const hasToken = !!(state.iosFcmToken || (() => { try { return localStorage.getItem('qn_ios_fcm_token'); } catch (e) { return null; } })());
+      if (hasToken) {
+        status.innerHTML = "<strong class='notif-status-on'>This iPhone is on.</strong> <span class='notif-status-sub'>Pick which family watch-night alerts ping you.</span>";
+        btn.textContent = 'On';
+        btn.disabled = true;
+        btn.onclick = null;
+        btn.classList.remove('accent');
+        btn.style.opacity = '0.6';
+      } else {
+        status.innerHTML = "<strong style='color:var(--warn,#ffb66d);'>Notifications allowed — syncing this iPhone</strong><br>Tap Refresh to connect push alerts.";
+        btn.textContent = 'Refresh';
+        btn.disabled = false;
+        btn.onclick = () => {
+          try { window.webkit.messageHandlers['push-token'].postMessage(''); } catch (e) {}
+          setTimeout(updateNotifCard, 600);
+        };
+        btn.classList.add('accent');
+        btn.style.opacity = '';
+      }
+      renderNotificationPrefsRows(card, true);
+    } else if (iosSt === 'denied') {
+      status.innerHTML = 'Notifications are off in iPhone Settings. Open <strong>Settings &rarr; Notifications &rarr; Couch Tonight</strong> to turn them on.';
+      btn.textContent = 'Blocked';
+      btn.disabled = true;
+      btn.classList.remove('accent');
+      btn.style.opacity = '0.6';
+      renderNotificationPrefsRows(card, false);
+    } else {
+      status.textContent = 'Get iPhone alerts for planned movie nights, recurring nights, RSVP nudges, and schedule changes.';
+      btn.textContent = 'Turn on';
+      btn.disabled = false;
+      btn.onclick = () => enableNotifications();
+      btn.classList.add('accent');
+      btn.style.opacity = '';
+      renderNotificationPrefsRows(card, false);
+    }
+    return;
+  }
+
   if (typeof Notification === 'undefined') {
     card.style.display = 'none';
     return;
@@ -1980,6 +2185,14 @@ function renderNotificationPrefsRows(card, subscribed) {
 }
 
 window.enableNotifications = async function() {
+  if (hasIosNativePush()) {
+    try {
+      window.webkit.messageHandlers['push-permission-request'].postMessage('');
+    } catch (e) {
+      flashToast('Could not request iPhone notification permission.', { kind: 'warn' });
+    }
+    return;
+  }
   const result = await notif.request();
   if (result === 'granted') {
     // Fire a friendly confirmation notification so the user knows it worked.
@@ -5481,6 +5694,8 @@ function startSync() {
       // stated at the tick comment (line ~3153) — passive observers need reactions/participants
       // to update without requiring a local action to fire an explicit re-render path.
       if (state.activeWatchpartyId) renderWatchpartyLive();
+      try { renderFamilyPlannerStrip(); } catch(e) {}
+      try { refreshFamilyBellAndPopups({ autoShow: true }); } catch(e) {}
       // Phase 30 — refresh the wp-create modal's Bring another couch in section if open.
       // Re-renders cap state + family list rows + remove-kebab wiring on every wp snapshot.
       // No-ops when the modal is closed (renderAddFamilySection bails when #wp-add-family-section is absent).
@@ -5517,6 +5732,8 @@ function startSync() {
             return { id: d.id, ...data };
           });
           try { renderSeriesListCard(); } catch(e) {}
+          try { renderFamilyPlannerStrip(); } catch(e) {}
+          try { refreshFamilyBellAndPopups({ autoShow: true }); } catch(e) {}
         },
         snapshotErrorHandler('watchpartySeries')
       );
@@ -5737,8 +5954,11 @@ function showApp() {
   // Gentle nudge: if the user's library has lots of titles on a service they haven't claimed,
   // suggest they add it. Delayed 8s so it arrives after the user has settled in.
   setTimeout(() => { maybeSuggestServices(); }, 8000);
-  // Notification card state reflects current permission
+  // Notification card state reflects current permission + native iOS FCM bridge sync
   updateNotifCard();
+  if (typeof syncIosPushStateOnBoot === 'function') syncIosPushStateOnBoot();
+  try { renderFamilyPlannerStrip(); } catch(e) {}
+  try { refreshFamilyBellAndPopups({ autoShow: true }); } catch(e) {}
   // Pick up stashed Trakt auth code on mobile-Safari popup fallback path
   if (typeof checkForStashedTraktCode === 'function') checkForStashedTraktCode();
   // Kick off Trakt sync on boot if connected. Delayed so it doesn't compete
@@ -16669,7 +16889,7 @@ function renderSeriesListCard() {
       const safeId = escapeHtml(s.id || '');
       const title = s.titleType === 'tv'
         ? escapeHtml(s.titleName || 'Untitled show')
-        : escapeHtml(cadenceSummary(s) || 'Untitled series');
+        : escapeHtml(s.label || cadenceSummary(s) || 'Family movie night');
       const cadence = escapeHtml(cadenceSummary(s));
       const next = escapeHtml(formatNextFire(s));
       const last = formatLastFire(s);
@@ -16680,12 +16900,15 @@ function renderSeriesListCard() {
       const lastMeta = last
         ? `<span>Last fired ${escapeHtml(last)}</span>`
         : '';
-      const actions = isPaused
-        ? `<button type="button" onclick="resumeSeries('${safeId}')">Resume</button>
-           <button type="button" class="danger" onclick="cancelSeries('${safeId}')">Cancel</button>`
-        : `<button type="button" onclick="openSeriesEdit('${safeId}')">Edit</button>
-           <button type="button" onclick="pauseSeries('${safeId}')">Pause</button>
-           <button type="button" class="danger" onclick="cancelSeries('${safeId}')">Cancel</button>`;
+      const canManage = (s.createdByUid === (state.auth && state.auth.uid)) || isCurrentUserParent();
+      const actions = !canManage
+        ? ''
+        : isPaused
+          ? `<button type="button" onclick="resumeSeries('${safeId}')">Resume</button>
+             <button type="button" class="danger" onclick="cancelSeries('${safeId}')">Cancel</button>`
+          : `<button type="button" onclick="openSeriesEdit('${safeId}')">Edit</button>
+             <button type="button" onclick="pauseSeries('${safeId}')">Pause</button>
+             <button type="button" class="danger" onclick="cancelSeries('${safeId}')">Cancel</button>`;
       return `
         <div class="series-row" data-series-id="${safeId}">
           <div class="series-row-head">
@@ -16983,8 +17206,8 @@ window.openSeriesEdit = function(seriesId) {
   if (!seriesId) return;
   const series = (state.series || []).find(s => s && s.id === seriesId);
   if (!series) { flashToast('Series not found.', { kind: 'warn' }); return; }
-  if (series.createdByUid !== (state.auth && state.auth.uid)) {
-    flashToast('Only the creator can edit this series.', { kind: 'warn' });
+  if (series.createdByUid !== (state.auth && state.auth.uid) && !isCurrentUserParent()) {
+    flashToast('Only the creator or a parent can edit this series.', { kind: 'warn' });
     return;
   }
   if (series.status === 'ended') {
@@ -17364,15 +17587,39 @@ function renderWeekViewContent() {
   const todayStart = _now.getTime();
 
   // Filter wps to visible window — include scheduled + active, exclude archived/cancelled.
+  const materializedIds = new Set();
   const wps = (state.watchparties || []).filter(wp => {
     if (!wp || typeof wp.startAt !== 'number') return false;
+    if (wp.id) materializedIds.add(wp.id);
     if (wp.status === 'archived' || wp.status === 'cancelled') return false;
     return wp.startAt >= weekStart && wp.startAt < weekEnd;
   });
 
-  // Bucket wps by day index 0..6
+  // Also project upcoming recurring series slots into the visible week so families see
+  // their full weekly schedule even >24h before materialization.
+  const combinedEvents = wps.slice();
+  const daysFromNow = Math.max(14, Math.ceil((weekEnd - Date.now()) / dayMs) + 2);
+  if (weekEnd > Date.now() - dayMs) {
+    for (const s of (state.series || [])) {
+      const occs = expandSeriesOccurrences(s, Math.min(Date.now(), weekStart), daysFromNow);
+      for (const occ of occs) {
+        if (occ.startAt < weekStart || occ.startAt >= weekEnd) continue;
+        if (materializedIds.has(occ.wpId)) continue;
+        materializedIds.add(occ.wpId);
+        combinedEvents.push({
+          id: occ.wpId,
+          startAt: occ.startAt,
+          titleName: occ.titleName,
+          seriesId: occ.seriesId,
+          _virtual: true
+        });
+      }
+    }
+  }
+
+  // Bucket events by day index 0..6
   const buckets = [[], [], [], [], [], [], []];
-  for (const wp of wps) {
+  for (const wp of combinedEvents) {
     const dayIdx = Math.floor((wp.startAt - weekStart) / dayMs);
     if (dayIdx >= 0 && dayIdx < 7) buckets[dayIdx].push(wp);
   }
@@ -17380,7 +17627,7 @@ function renderWeekViewContent() {
   // Sort each day's events by startAt
   for (const b of buckets) b.sort((a, z) => a.startAt - z.startAt);
 
-  const totalEvents = wps.length;
+  const totalEvents = combinedEvents.length;
   if (emptyEl) emptyEl.style.display = totalEvents === 0 ? 'block' : 'none';
   if (titleEl) {
     const startLabel = new Date(weekStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -17423,7 +17670,7 @@ window.tapWeekEvent = function(wpId) {
     // If the wp is live, open the live modal directly (matches openWatchpartyLive sites);
     // otherwise surface it via the Tonight tab banner.
     const wp = (state.watchparties || []).find(w => w && w.id === wpId);
-    const isLive = wp && (wp.status === 'live' || wp.status === 'started');
+    const isLive = wp && (wp.status === 'live' || wp.status === 'started' || wp.status === 'active');
     if (isLive && typeof renderWatchpartyLive === 'function') {
       renderWatchpartyLive();
       const liveBg = document.getElementById('wp-live-modal-bg');
@@ -17431,6 +17678,10 @@ window.tapWeekEvent = function(wpId) {
         liveBg.classList.add('on');
         try { activateFocusTrap(liveBg); } catch(e) {}
       }
+    } else if (typeof window.openAlterNightModal === 'function') {
+      // Scheduled or virtual recurring occurrence — open Alter / RSVP sheet directly
+      window.openAlterNightModal(wpId);
+      return;
     } else {
       if (typeof window.showScreen === 'function') window.showScreen('tonight');
       if (typeof renderTonight === 'function') renderTonight();
@@ -20760,5 +21011,28 @@ document.addEventListener('click', function _navDelegate(ev) {
     }
   }
 }, false);
+
+// Initialize Family Watch-Night Planner + Notification Bell + Interactive Popups
+initFamilyPlanner({
+  state,
+  db,
+  doc,
+  setDoc,
+  updateDoc,
+  arrayUnion,
+  TMDB_KEY,
+  escapeHtml,
+  haptic,
+  flashToast,
+  watchpartyRef,
+  seriesRef,
+  writeAttribution,
+  guardReadOnlyWrite,
+  logActivity,
+  isCurrentUserParent,
+  activateFocusTrap,
+  deactivateFocusTrap,
+  showScreen
+});
 
 boot();

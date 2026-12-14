@@ -317,7 +317,13 @@
   <div class="header">
     <div class="header-row">
       <div class="logo">Couch</div>
-      <button id="group-pill" class="group-pill" aria-label="Switch group" onclick="openGroupSwitcher()"></button>
+      <div class="header-right-controls">
+        <button id="notif-bell-btn" class="notif-bell-btn" type="button" aria-label="Family updates and check-ins" onclick="openFamilyInboxModal()" style="display:none;">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span id="notif-bell-badge" class="notif-bell-badge" style="display:none;"></span>
+        </button>
+        <button id="group-pill" class="group-pill" aria-label="Switch group" onclick="openGroupSwitcher()"></button>
+      </div>
     </div>
     <div class="subtitle" id="screen-subtitle">Who's on the couch tonight?</div>
   </div>
@@ -369,6 +375,9 @@
       </div>
       <div class="picker-avatar" id="picker-avatar"></div>
     </div>
+
+    <!-- Family Watch-Night Planner strip: upcoming planned & recurring nights with 1-tap In/Maybe/Out/Alter -->
+    <div id="family-planner-strip"></div>
 
     <!-- Phase 27: watchparty banner is JS-rendered; renderWatchpartyBanner in js/app.js
          appends ' · {N} guest(s)' to .wp-banner-meta when wp.guestCount > 0, and injects
@@ -1387,6 +1396,54 @@
       </div>
       <div id="week-view-content" class="week-view"></div>
       <p class="week-view-empty" id="week-view-empty" style="display:none;">No couch nights this week.</p>
+    </div>
+  </div>
+
+  <!-- Family Watch-Night Planner: Unified Plan a Night / Recurring Night Modal -->
+  <div class="modal-bg" id="plan-night-modal-bg" role="dialog" aria-modal="true" aria-labelledby="plan-night-modal-title" onclick="if(event.target.id==='plan-night-modal-bg')closePlanNightModal()">
+    <div class="modal fp-modal">
+      <button type="button" class="modal-x-btn" data-action="close" aria-label="Close" onclick="closePlanNightModal()">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <h3 id="plan-night-modal-title">Plan a watch night</h3>
+      <p class="modal-sub">Pick a time once or every week. Everyone gets an alert and can tap In, Out, or Suggest a change.</p>
+      <div id="plan-night-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Family Watch-Night Planner: Alter / Suggest Change Modal -->
+  <div class="modal-bg" id="alter-night-modal-bg" role="dialog" aria-modal="true" aria-labelledby="alter-night-modal-title" onclick="if(event.target.id==='alter-night-modal-bg')closeAlterNightModal()">
+    <div class="modal fp-modal">
+      <button type="button" class="modal-x-btn" data-action="close" aria-label="Close" onclick="closeAlterNightModal()">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <h3 id="alter-night-modal-title">Alter watch night</h3>
+      <div id="alter-night-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Family Updates & Check-Ins Notification Center (Bell Modal) -->
+  <div class="modal-bg" id="family-inbox-modal-bg" role="dialog" aria-modal="true" aria-label="Family updates" onclick="if(event.target.id==='family-inbox-modal-bg')closeFamilyInboxModal()">
+    <div class="modal fp-modal">
+      <button type="button" class="modal-x-btn" data-action="close" aria-label="Close" onclick="closeFamilyInboxModal()">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <h3>Family updates</h3>
+      <p class="modal-sub">Pending RSVPs, change suggestions, and schedule updates.</p>
+      <div id="family-inbox-list" class="fp-inbox-list"></div>
+      <div class="modal-actions-row" style="margin-top:14px;">
+        <button type="button" class="pill modal-btn-block" onclick="closeFamilyInboxModal();openPlanNightModal()">+ Plan a watch night</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive In-App Action Popup (Check-in / Change Proposal / Schedule Update) -->
+  <div class="modal-bg fp-popup-bg" id="family-action-popup-bg" role="dialog" aria-modal="true" aria-label="Family check-in" onclick="if(event.target.id==='family-action-popup-bg')dismissCurrentActionPopup()">
+    <div class="modal fp-action-popup">
+      <button type="button" class="modal-x-btn" data-action="close" aria-label="Dismiss" onclick="dismissCurrentActionPopup()">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <div id="family-action-popup-body"></div>
     </div>
   </div>
 

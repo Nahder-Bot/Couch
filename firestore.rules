@@ -74,7 +74,7 @@ service cloud.firestore {
       return signedIn() && (
         (
           exists(/databases/$(database)/documents/families/$(familyCode)/members/$('m_' + uid()))
-          && get(/databases/$(database)/documents/families/$(familyCode)/members/$('m_' + uid())).data.isParent == true
+          && get(/databases/$(database)/documents/families/$(familyCode)/members/$('m_' + uid())).data.get('isParent', false) == true
         )
         || isOwner(familyCode)
       );
@@ -277,18 +277,24 @@ service cloud.firestore {
           )
         )
         && (
-          // Path A: host — any field allowed.
+          // Path A: host OR family parent/owner — any field allowed (A2 direct edit/reschedule).
           (
             'hostUid' in resource.data
             && resource.data.hostUid == request.auth.uid
           )
+          || (
+            'hostFamilyCode' in resource.data
+            && resource.data.hostFamilyCode is string
+            && isParentOfFamily(resource.data.hostFamilyCode)
+          )
           ||
-          // Path B: non-host limited to specific safe fields (allowlist).
-          // Includes the four attribution echo fields because CR-05 requires them
-          // on every write — they MUST appear in affectedKeys for any write to land.
+          // Path B: non-host member limited to specific safe fields (allowlist).
+          // Includes changeProposals + rsvpUpdatedAt for family watch-night proposals/RSVPs.
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'reactions',
             'rsvps',
+            'rsvpUpdatedAt',
+            'changeProposals',
             'archivedAt',
             'participants',
             'lastActivityAt',
@@ -1117,11 +1123,14 @@ service cloud.firestore {
         && request.resource.data.memberId is string
         && request.resource.data.memberId.matches('^m_[A-Za-z0-9_-]+$');
 
-      // UPDATE: only the creator can edit. Allowlist of mutable fields.
+      // UPDATE: creator OR family parent/owner can edit. Allowlist of mutable fields.
       // titleType cannot change post-create (CONTEXT requirement).
       // CF (admin SDK) bypasses rules for nextFireAt / lastFiredAt advancement.
       allow update: if signedIn()
-        && resource.data.createdByUid == request.auth.uid
+        && (
+          resource.data.createdByUid == request.auth.uid
+          || (resource.data.familyCode is string && isParentOfFamily(resource.data.familyCode))
+        )
         && request.resource.data.actingUid == request.auth.uid
         && request.resource.data.memberId is string
         && request.resource.data.memberId.matches('^m_[A-Za-z0-9_-]+$')
@@ -1134,7 +1143,7 @@ service cloud.firestore {
         )
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'daysOfWeek', 'timeOfDay', 'timezone', 'memberUids',
-          'titleId', 'titleName',
+          'titleId', 'titleName', 'label', 'skippedDates',
           'status', 'pausedAt', 'endedAt', 'nextFireAt', 'lastFiredAt',
           'actingUid', 'managedMemberId', 'memberId', 'memberName'
         ])
