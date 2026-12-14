@@ -873,26 +873,103 @@ async function hashString(s) {
   return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2,'0')).join('').slice(0, 32);
 }
 
+// Unified deep-link router for notification clicks (SW + iOS native) and cold-launch URLs.
+// Supports ?wp=<id>, ?intent=<id>, ?tab=<name>, ?screen=<name>, ?series=<id>, ?plan=1.
+function handleAppDeepLink(urlOrSearch) {
+  let u;
+  try {
+    u = new URL(urlOrSearch || window.location.href, location.origin);
+  } catch (e) { return false; }
+
+  const wpId = u.searchParams.get('wp');
+  const intentId = u.searchParams.get('intent');
+  const tabParam = u.searchParams.get('tab') || u.searchParams.get('screen');
+  const seriesId = u.searchParams.get('series');
+  const planParam = u.searchParams.get('plan');
+  const handled = !!(wpId || intentId || tabParam || seriesId || planParam);
+  if (!handled) return false;
+
+  // Strip consumed deep-link params from window.location so refresh doesn't re-trigger.
+  try {
+    if (!urlOrSearch || urlOrSearch === window.location.href || urlOrSearch === window.location.search) {
+      const clean = new URL(window.location.href);
+      ['wp', 'intent', 'tab', 'screen', 'series', 'plan'].forEach(k => clean.searchParams.delete(k));
+      window.history.replaceState({}, '', clean.toString());
+    }
+  } catch (e) {}
+
+  if (wpId) {
+    if (typeof showScreen === 'function') showScreen('tonight');
+    let attempts = 0;
+    const tryOpenWp = () => {
+      attempts++;
+      const found = (state.watchparties || []).find(w => w && w.id === wpId);
+      if (!found && attempts < 20) {
+        setTimeout(tryOpenWp, 400);
+        return;
+      }
+      if (typeof openWatchpartyLive === 'function') {
+        try { openWatchpartyLive(wpId); } catch (e) {}
+      }
+    };
+    setTimeout(tryOpenWp, 150);
+    return true;
+  }
+
+  if (intentId) {
+    let attempts = 0;
+    const tryOpenIntent = () => {
+      attempts++;
+      const intent = (state.intents || []).find(i => i && i.id === intentId);
+      if (!intent) {
+        if (attempts < 20) setTimeout(tryOpenIntent, 400);
+        return;
+      }
+      const flow = intent.flow || intent.type;
+      if (flow === 'rank-pick') {
+        if (typeof openFlowAResponseScreen === 'function') openFlowAResponseScreen(intentId);
+      } else if (flow === 'nominate') {
+        if (intent.createdBy === (state.me && state.me.id)) {
+          if (typeof openFlowBStatusScreen === 'function') openFlowBStatusScreen(intentId);
+        } else {
+          if (typeof openFlowBResponseScreen === 'function') openFlowBResponseScreen(intentId);
+        }
+      } else if (typeof openIntentRsvpModal === 'function') {
+        openIntentRsvpModal(intentId);
+      }
+    };
+    tryOpenIntent();
+    return true;
+  }
+
+  if (seriesId || planParam) {
+    if (typeof openFamilyPlanner === 'function') {
+      setTimeout(() => { try { openFamilyPlanner(seriesId || null); } catch (e) {} }, 250);
+      return true;
+    }
+    if (typeof openWeekView === 'function') {
+      setTimeout(() => { try { openWeekView(); } catch (e) {} }, 250);
+      return true;
+    }
+  }
+
+  if (tabParam) {
+    const validTabs = ['tonight', 'catalog', 'add', 'pickem', 'family', 'account'];
+    const target = validTabs.includes(tabParam) ? tabParam : 'tonight';
+    if (typeof showScreen === 'function') showScreen(target);
+    return true;
+  }
+
+  return false;
+}
+window.handleAppDeepLink = handleAppDeepLink;
+
 // Listen for notification-click messages from the service worker so tapping a push notification
-// can deep-link into the relevant screen (specific watchparty, etc.) instead of just opening the app.
+// can deep-link into the relevant screen (specific watchparty, intent, tab, planner, etc.).
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (event) => {
     if (!event.data || event.data.type !== 'qn-notification-click') return;
-    const url = event.data.url || '/';
-    // URL format is "/?wp=<id>" when pointing to a specific watchparty, "/" for generic
-    try {
-      const u = new URL(url, location.origin);
-      const wpId = u.searchParams.get('wp');
-      if (wpId) {
-        // Jump to the Tonight tab where watchparties surface, then open the live view if possible
-        if (typeof showScreen === 'function') showScreen('tonight');
-        setTimeout(() => {
-          if (typeof openWatchpartyLive === 'function') {
-            try { openWatchpartyLive(wpId); } catch(e) {}
-          }
-        }, 200);
-      }
-    } catch(e) {}
+    handleAppDeepLink(event.data.url || '/app');
   });
 }
 
@@ -3671,11 +3748,11 @@ async function onAuthStateChangedCouch(user) {
     // Consume any pending claim / invite token; else route into group or mode-pick
     await handlePostSignInIntent();
   }
-  // 14-08 — handle ?intent=<id> deep-link from CF push payloads. Fire after the
-  // post-sign-in routing finishes (claim/invite tokens take precedence). Runs for
-  // both fresh sign-ins and refreshes of an already-signed-in tab; the handler
-  // itself waits for state.intents to hydrate before opening any modal.
-  if (typeof maybeOpenIntentFromDeepLink === 'function') {
+  // Handle cold-launch deep links (?wp=, ?intent=, ?tab=, ?screen=, ?series=, ?plan=)
+  // after post-sign-in routing finishes (claim/invite tokens take precedence).
+  if (typeof handleAppDeepLink === 'function') {
+    try { handleAppDeepLink(window.location.href); } catch (e) { console.warn('[app-deeplink] failed', e); }
+  } else if (typeof maybeOpenIntentFromDeepLink === 'function') {
     try { maybeOpenIntentFromDeepLink(); } catch (e) { console.warn('[intent-deeplink] failed', e); }
   }
 }
@@ -12808,10 +12885,11 @@ function renderWatchpartyBanner() {
   const bannerHtml = freshWps.map(wp => {
     const now = Date.now();
     const mine = myParticipation(wp);
-    const joined = !!mine;
-    const started = mine && timerRunning(mine, wp);
+    const optedOut = !!(mine && (mine.rsvpStatus === 'out' || mine.response === 'no'));
+    const joined = !!(mine && !optedOut);
+    const started = joined && timerRunning(mine, wp);
     const preStart = wp.startAt > now;
-    const participantCount = Object.keys(wp.participants || {}).length;
+    const participantCount = Object.values(wp.participants || {}).filter(p => p && p.rsvpStatus !== 'out' && p.response !== 'no').length;
     const isSport = !!wp.sportEvent;
     // Title / matchup display — sport mode uses the "Eagles AT Cowboys" pattern;
     // regular mode uses a poster + title treatment.
@@ -12842,7 +12920,12 @@ function renderWatchpartyBanner() {
     // Banner-side status labelling uses the equivalent boolean coercion form below.
     if (!!preStart) {
       status = isSport ? `Kickoff ${formatCountdown(wp.startAt - now)}` : `Starts ${formatCountdown(wp.startAt - now)}`;
-      actionLabel = joined ? 'Open' : "I'll be there";
+      if (optedOut) {
+        status = `Opted out · ${status}`;
+        actionLabel = 'Open';
+      } else {
+        actionLabel = joined ? 'Open' : "I'll be there";
+      }
     } else if (started) {
       status = `Watching · ${formatElapsed(computeElapsed(mine, wp))}`;
       actionLabel = 'Open';
@@ -12857,7 +12940,7 @@ function renderWatchpartyBanner() {
     const metaLine = isSport
       ? `${wp.sportEvent.league || 'Game'} · ${participantCount} ${participantCount===1?'person':'people'}`
       : `${hostLabel} started it · ${participantCount} ${participantCount===1?'person':'people'}`;
-    const actionFn = joined ? `openWatchpartyLive('${wp.id}')` : `joinWatchparty('${wp.id}')`;
+    const actionFn = (joined || optedOut) ? `openWatchpartyLive('${wp.id}')` : `joinWatchparty('${wp.id}')`;
     const imminent = preStart && (wp.startAt - now) <= 2 * 60 * 1000;
     return `<div class="wp-banner${imminent?' imminent':''}" onclick="${actionFn}">
       ${posterHtml}

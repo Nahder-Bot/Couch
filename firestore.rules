@@ -535,7 +535,8 @@ service cloud.firestore {
             resource.data.uid == uid()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
               ['name','color','age','avatarUrl','notificationPrefs','lastActiveAt',
-               'claimedAt','seenOnboarding','pushSubscription','tracksWith']
+               'claimedAt','seenOnboarding','pushSubscription','pushSubscriptions',
+               'fcmTokens','trakt','tracksWith']
             )
           )
           // Branch 2 — Owner of family (highest authority)

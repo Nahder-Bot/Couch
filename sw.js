@@ -79,8 +79,8 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'Couch';
   const options = {
     body: data.body || '',
-    icon: data.icon || '/icon-192.png',
-    badge: data.badge || '/mark-72.png',
+    icon: data.icon || '/mark-192.png',
+    badge: data.badge || '/notification-icon-72.png',
     tag: data.tag || 'qn-default',
     data: { url: data.url || '/app' },
     requireInteraction: !!data.requireInteraction,

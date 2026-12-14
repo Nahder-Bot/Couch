@@ -1682,6 +1682,25 @@ async function run() {
     });
   });
 
+  await describe('Member push subscription & FCM token self-writes (non-parent)', async () => {
+    await it('#push-01 non-parent member writes pushSubscriptions on own doc -> ALLOWED', async () => {
+      await assertSucceeds(member.doc('families/fam1/members/m_UID_MEMBER').update({
+        'pushSubscriptions.hash_abc123': { endpoint: 'https://push.example/sub', keys: { p256dh: 'k', auth: 'a' }, updatedAt: Date.now() }
+      }));
+    });
+    await it('#push-02 non-parent member writes fcmTokens on own doc -> ALLOWED', async () => {
+      await assertSucceeds(member.doc('families/fam1/members/m_UID_MEMBER').update({
+        'fcmTokens.ios_tok_hash': { token: 'fcm-token-123', platform: 'ios', updatedAt: Date.now() }
+      }));
+    });
+    await it('#push-03 non-parent member still blocked from self-elevating isParent alongside pushSubscriptions -> DENIED', async () => {
+      await assertFails(member.doc('families/fam1/members/m_UID_MEMBER').update({
+        'pushSubscriptions.hash_evil': { endpoint: 'https://push.example/sub' },
+        isParent: true
+      }));
+    });
+  });
+
   await testEnv.cleanup();
 
   console.log(`\n${passed} passing, ${failed} failing`);
