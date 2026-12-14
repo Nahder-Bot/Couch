@@ -256,6 +256,10 @@ if [ -f scripts/smoke-series-idempotency.cjs ]; then
   node scripts/smoke-series-idempotency.cjs > /dev/null \
     || { echo "ERROR: smoke-series-idempotency failed -- aborting deploy." >&2; exit 1; }
 fi
+if [ -f scripts/smoke-family-planner.cjs ]; then
+  node scripts/smoke-family-planner.cjs > /dev/null \
+    || { echo "ERROR: smoke-family-planner failed -- aborting deploy." >&2; exit 1; }
+fi
 # smoke-app-parse runs LAST in §2.5 because it's the foundation gate: any ES
 # module syntax error here means the app shell can't boot in the browser.
 # Added 2026-05-02 after a 1-paren mismatch in js/app.js shipped silently for

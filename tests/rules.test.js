@@ -1682,6 +1682,62 @@ async function run() {
     });
   });
 
+  await describe('Member push subscription & FCM token self-writes (non-parent)', async () => {
+    await it('#push-01 non-parent member writes pushSubscriptions on own doc -> ALLOWED', async () => {
+      await assertSucceeds(member.doc('families/fam1/members/m_UID_MEMBER').update({
+        'pushSubscriptions.hash_abc123': { endpoint: 'https://push.example/sub', keys: { p256dh: 'k', auth: 'a' }, updatedAt: Date.now() }
+      }));
+    });
+    await it('#push-02 non-parent member writes fcmTokens on own doc -> ALLOWED', async () => {
+      await assertSucceeds(member.doc('families/fam1/members/m_UID_MEMBER').update({
+        'fcmTokens.ios_tok_hash': { token: 'fcm-token-123', platform: 'ios', updatedAt: Date.now() }
+      }));
+    });
+    await it('#push-03 non-parent member still blocked from self-elevating isParent alongside pushSubscriptions -> DENIED', async () => {
+      await assertFails(member.doc('families/fam1/members/m_UID_MEMBER').update({
+        'pushSubscriptions.hash_evil': { endpoint: 'https://push.example/sub' },
+        isParent: true
+      }));
+    });
+  });
+
+  await describe('Family watch-night planner changeProposals & parent edit rules', async () => {
+    await it('#plan-01 non-host member submits changeProposal on top-level watchparty -> ALLOWED', async () => {
+      await assertSucceeds(member.doc('watchparties/wp_phase30_test').update({
+        'changeProposals.prop_1': {
+          id: 'prop_1',
+          status: 'open',
+          proposedBy: 'm_UID_MEMBER',
+          proposedByUid: UID_MEMBER,
+          proposedByName: 'Member',
+          proposedStartAt: Date.now() + 7200_000,
+          summary: 'Member suggested moving to 8:30 PM',
+          createdAt: Date.now()
+        },
+        actingUid: UID_MEMBER,
+        memberId: 'm_UID_MEMBER',
+        memberName: 'Member'
+      }));
+    });
+    await it('#plan-02 non-host non-parent member still blocked from directly editing startAt -> DENIED', async () => {
+      await assertFails(member.doc('watchparties/wp_phase30_test').update({
+        startAt: Date.now() + 7200_000,
+        actingUid: UID_MEMBER,
+        memberId: 'm_UID_MEMBER',
+        memberName: 'Member'
+      }));
+    });
+    await it('#plan-03 family owner/parent updates series label & skippedDates -> ALLOWED', async () => {
+      await assertSucceeds(owner.doc('watchpartySeries/series_phase16_test').update({
+        label: 'Friday Family Movie Night',
+        skippedDates: ['2026-12-25'],
+        actingUid: UID_OWNER,
+        memberId: 'm_UID_OWNER',
+        memberName: 'Owner'
+      }));
+    });
+  });
+
   await testEnv.cleanup();
 
   console.log(`\n${passed} passing, ${failed} failing`);

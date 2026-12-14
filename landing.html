@@ -41,7 +41,7 @@
 (function() {
   var search = window.location.search || '';
   var isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
-  var isDeepLink = search.indexOf('invite=') !== -1 || search.indexOf('claim=') !== -1;
+  var isDeepLink = /(?:[?&])(invite|claim|wp|intent|screen|tab|nominate|series|plan)=/.test(search);
   if (isStandalone || isDeepLink) {
     window.location.replace('/app' + search + window.location.hash);
   }

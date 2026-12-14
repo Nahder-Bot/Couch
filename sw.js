@@ -5,7 +5,7 @@
 // Bump CACHE whenever you ship user-visible app changes so installed PWAs invalidate and
 // re-fetch the shell. Version naming convention: couch-v{N}-{milestone-or-fix-shorthand}.
 
-const CACHE = 'couch-vceo-review-p0';
+const CACHE = 'couch-v50-family-planner';
 // Post-Phase-9 routing: landing.html at /, app.html at /app (via Firebase Hosting rewrites).
 // Pre-cache the app shell (primary PWA entry) + core CSS/JS so offline cold-launch works.
 // Other JS modules (js/firebase.js, js/constants.js, etc.) populate the cache via the
@@ -79,8 +79,8 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'Couch';
   const options = {
     body: data.body || '',
-    icon: data.icon || '/icon-192.png',
-    badge: data.badge || '/mark-72.png',
+    icon: data.icon || '/mark-192.png',
+    badge: data.badge || '/notification-icon-72.png',
     tag: data.tag || 'qn-default',
     data: { url: data.url || '/app' },
     requireInteraction: !!data.requireInteraction,
