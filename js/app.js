@@ -1110,8 +1110,10 @@ function handleAppDeepLink(urlOrSearch) {
   }
 
   if (tabParam) {
-    const validTabs = ['tonight', 'catalog', 'add', 'pickem', 'family', 'account'];
-    const target = validTabs.includes(tabParam) ? tabParam : 'tonight';
+    const aliasMap = { account: 'settings', catalog: 'library' };
+    const normalized = aliasMap[tabParam] || tabParam;
+    const validTabs = ['tonight', 'library', 'add', 'pickem', 'family', 'settings'];
+    const target = validTabs.includes(normalized) ? normalized : 'tonight';
     if (typeof showScreen === 'function') showScreen(target);
     return true;
   }
@@ -2108,7 +2110,15 @@ function renderNotificationPrefsRows(card, subscribed) {
     ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
   const qhTz = qh.tz || detectedTz || '';
 
-  const eventRowsHtml = uiKeys.map(uiKey => {
+  const primaryKeys = new Set([
+    'seriesReminder',
+    'watchpartyChanged',
+    'changeProposal',
+    'rsvpReminder',
+    'watchpartyScheduled',
+    'watchpartyStartingNow'
+  ]);
+  const renderPrefRow = (uiKey) => {
     const meta = NOTIF_UI_LABELS[uiKey];
     const on = !!uiPrefs[uiKey];
     return `
@@ -2122,7 +2132,17 @@ function renderNotificationPrefsRows(card, subscribed) {
           <span class="notif-toggle-track"><span class="notif-toggle-thumb"></span></span>
         </span>
       </label>`;
-  }).join('');
+  };
+  const coreKeys = uiKeys.filter(k => primaryKeys.has(k));
+  const extraKeys = uiKeys.filter(k => !primaryKeys.has(k));
+  const coreRowsHtml = coreKeys.map(renderPrefRow).join('');
+  const extraRowsHtml = extraKeys.length
+    ? `<details class="notif-more-details">
+         <summary class="notif-more-summary">More notification settings (${extraKeys.length})</summary>
+         <div class="notif-more-list">${extraKeys.map(renderPrefRow).join('')}</div>
+       </details>`
+    : '';
+  const eventRowsHtml = coreRowsHtml + extraRowsHtml;
 
   const quietBlockHtml = `
     <div class="notif-quiet-block">
@@ -7337,6 +7357,19 @@ function renderSettings() {
   // Plan 5.8: owner's claim-members panel + grace-window countdown banner.
   try { renderClaimMembersPanel(); } catch(e) {}
   try { renderGraceBanner(); } catch(e) {}
+  // Streamline: hide empty orphan Integrations / Lifecycle containers when their inner card is hidden.
+  try {
+    const traktCard = document.getElementById('trakt-card');
+    const intSec = document.getElementById('settings-integrations-section');
+    if (intSec && traktCard) {
+      intSec.style.display = (traktCard.style.display === 'none') ? 'none' : '';
+    }
+    const graceEl = document.getElementById('settings-grace-banner');
+    const lifeEl = document.querySelector('.owner-subcluster[data-subcluster="lifecycle"]');
+    if (lifeEl && graceEl) {
+      lifeEl.style.display = (graceEl.style.display === 'none') ? 'none' : '';
+    }
+  } catch (e) {}
   // Plan 09-07a: legacy self-claim CTA (state.ownerUid == null) + sign-in methods card.
   try { renderLegacyClaimCtaIfApplicable(); } catch(e) {}
   try { renderSignInMethodsCard(); } catch(e) {}
