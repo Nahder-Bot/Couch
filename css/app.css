@@ -6661,6 +6661,11 @@ a:focus:not(:focus-visible),
 .tab-hero-title .accent-piece {
   padding-right: 0.18em;
 }
+#screen-library .filter-tabs {
+  mask-image: linear-gradient(to right, #000 0%, #000 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 90%, transparent 100%);
+  padding-right: 24px;
+}
 #screen-library .filter-tab {
   min-height: 40px;
   padding: 8px 14px;
@@ -6782,9 +6787,8 @@ a:focus:not(:focus-visible),
     radial-gradient(ellipse 90% 58% at 50% -10%, rgba(232, 160, 74, 0.14) 0%, rgba(217, 119, 87, 0.06) 44%, transparent 74%),
     radial-gradient(ellipse 65% 45% at 88% 12%, rgba(139, 58, 78, 0.11) 0%, transparent 66%);
   pointer-events: none;
-  z-index: 0;
+  z-index: -1;
 }
-#app-shell > * { position: relative; z-index: 1; }
 
 .header {
   position: sticky;
@@ -7452,6 +7456,11 @@ a:focus:not(:focus-visible),
 #screen-library .lib-search-input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(232, 160, 74, 0.16);
+}
+#screen-library .filter-tabs {
+  mask-image: linear-gradient(to right, #000 0%, #000 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 90%, transparent 100%);
+  padding-right: 24px;
 }
 #screen-library .filter-tab {
   border-radius: 999px;

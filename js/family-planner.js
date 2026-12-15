@@ -872,7 +872,7 @@ export function renderFamilyPlannerStrip() {
     const attHtml = renderAttendanceAvatarStrip(counts, state.members);
     const openHandler = wp ? `openWatchpartyLive('${safeId}')` : `openAlterNightModal('${safeId}')`;
     const heroStyle = hasArt
-      ? `style="background-image:linear-gradient(180deg, rgba(16,13,11,0.34) 0%, rgba(16,13,11,0.86) 82%, rgba(20,17,15,0.98) 100%), url('${escapeHtml(bgUrl)}')"`
+      ? `style="background-image:linear-gradient(180deg, rgba(16,13,11,0.32) 0%, rgba(16,13,11,0.72) 52%, rgba(16,13,11,0.95) 86%, rgba(20,17,15,0.99) 100%), url('${escapeHtml(bgUrl)}')"`
       : '';
     const posterThumbHtml = art.poster
       ? `<img class="fp-poster-thumb" src="${escapeHtml(art.poster)}" alt="" loading="lazy" />`
