@@ -105,6 +105,17 @@ async function run() {
   ok('shouldWatchNightsLead returns false when next night is 4+ days out with no pending actions',
     mod.shouldWatchNightsLead([], [fridaySeries], 'm_u1', 'u1', true, now) === false);
 
+  // 5c. Countdown badges & RFC 5545 Apple Calendar (.ics) export
+  const liveBadge = mod.formatCountdownBadge(now - 5 * 60000, 'active', now, 'America/New_York');
+  ok('formatCountdownBadge marks active night LIVE NOW', liveBadge.label === 'LIVE NOW' && liveBadge.tone === 'live');
+  const soonBadge = mod.formatCountdownBadge(now + 45 * 60000, 'scheduled', now, 'America/New_York');
+  ok('formatCountdownBadge marks <1h night in minutes', soonBadge.label === 'In 45m' && soonBadge.tone === 'today');
+  const multiDayBadge = mod.formatCountdownBadge(now + 5 * 24 * 3600000, 'scheduled', now, 'America/New_York');
+  ok('formatCountdownBadge marks multi-day night in days', multiDayBadge.label === 'In 5 days' && multiDayBadge.tone === 'upcoming');
+  const ics = mod.buildNightIcsContent({ id: 'wp_test_1', title: 'American Idol', startAt: now + 3600000, url: 'https://couchtonight.app/app?wp=wp_test_1' });
+  ok('buildNightIcsContent produces valid VCALENDAR/VEVENT with VALARM',
+    ics.includes('BEGIN:VCALENDAR') && ics.includes('SUMMARY:Couch: American Idol') && ics.includes('TRIGGER:-PT30M') && ics.includes('END:VCALENDAR'));
+
   // 6. Source sentinels across couch + couch-deploy
   const appHtml = fs.readFileSync(path.join(root, 'app.html'), 'utf8');
   ok('app.html has #notif-bell-btn', appHtml.includes('id="notif-bell-btn"'));

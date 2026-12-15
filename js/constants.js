@@ -866,6 +866,6 @@ export const COUCH_NIGHTS_PACKS = [
 // rating UX refactor + Tonight tab redesign. Cache convention shifted to decimal
 // phase-tagged (couch-v16.X-{slug}) for this milestone — APP_VERSION takes the
 // major number to stay legible in Settings → About.
-export const APP_VERSION = 43;
+export const APP_VERSION = 52;
 export const BUILD_DATE = '2026-05-28';
 

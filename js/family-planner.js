@@ -4,6 +4,110 @@
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const POPUP_SEEN_KEY = 'qn_family_popup_seen_v1';
+const ART_CACHE_KEY = 'qn_fp_art_cache_v1';
+const GENERIC_NIGHT_TITLES = new Set([
+  'family movie night',
+  'weekly couch night',
+  'movie night',
+  'watch night',
+  'couch night',
+  'decide together'
+]);
+
+const _artMemory = new Map();
+const _artInFlight = new Set();
+
+function readArtCache() {
+  try {
+    const raw = sessionStorage.getItem(ART_CACHE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch (_) { return {}; }
+}
+
+function writeArtCache(key, val) {
+  try {
+    const cur = readArtCache();
+    cur[key] = val;
+    const keys = Object.keys(cur);
+    if (keys.length > 60) {
+      for (const k of keys.slice(0, keys.length - 60)) delete cur[k];
+    }
+    sessionStorage.setItem(ART_CACHE_KEY, JSON.stringify(cur));
+  } catch (_) {}
+}
+
+function normalizeArtKey(titleId, titleName) {
+  if (titleId) return `id:${String(titleId)}`;
+  return `q:${String(titleName || '').trim().toLowerCase()}`;
+}
+
+function isGenericNightTitle(name) {
+  const s = String(name || '').trim().toLowerCase();
+  return !s || GENERIC_NIGHT_TITLES.has(s);
+}
+
+// Pure helper: countdown badge for a watch night card
+export function formatCountdownBadge(startAt, status, nowMs = Date.now(), tz) {
+  if (status === 'active') return { label: 'LIVE NOW', tone: 'live' };
+  if (typeof startAt !== 'number' || !Number.isFinite(startAt)) return { label: 'UPCOMING', tone: 'upcoming' };
+  const diffMs = startAt - nowMs;
+  if (diffMs <= 0 && diffMs > -3 * 60 * 60 * 1000) return { label: 'LIVE NOW', tone: 'live' };
+  if (diffMs <= 0) return { label: 'ENDED', tone: 'upcoming' };
+  const diffMin = diffMs / 60000;
+  const diffHours = diffMs / 3600000;
+  if (diffMin < 60) return { label: `In ${Math.max(1, Math.round(diffMin))}m`, tone: 'today' };
+  const todayKey = getDateKeyInTz(nowMs, tz);
+  const tomKey = getDateKeyInTz(nowMs + DAY_MS, tz);
+  const targetKey = getDateKeyInTz(startAt, tz);
+  if (targetKey === todayKey) {
+    if (diffHours <= 5) return { label: `In ${Math.round(diffHours)}h`, tone: 'today' };
+    return { label: 'Tonight', tone: 'today' };
+  }
+  if (targetKey === tomKey) return { label: 'Tomorrow', tone: 'soon' };
+  const days = Math.max(2, Math.round(diffMs / DAY_MS));
+  return { label: `In ${days} days`, tone: 'upcoming' };
+}
+
+// Pure helper: RFC 5545 .ics calendar event string for Apple Calendar / Google Calendar
+export function buildNightIcsContent({ id, title, startAt, durationMin = 120, url = 'https://couchtonight.app/app', description = '' }) {
+  const fmtUtc = (ms) => {
+    const d = new Date(ms);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
+  };
+  const esc = (s) => String(s || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
+  const start = Number.isFinite(startAt) ? startAt : Date.now();
+  const end = start + Math.max(30, durationMin) * 60000;
+  const uid = `${String(id || 'couch-night').replace(/[^a-zA-Z0-9_-]/g, '')}@couchtonight.app`;
+  const summary = esc(`Couch: ${title || 'Watch night'}`);
+  const desc = esc(description || `Join on Couch: ${url}`);
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Couch//Family Watch Night//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    `DTSTAMP:${fmtUtc(Date.now())}`,
+    `DTSTART:${fmtUtc(start)}`,
+    `DTEND:${fmtUtc(end)}`,
+    `SUMMARY:${summary}`,
+    `DESCRIPTION:${desc}`,
+    `URL:${url}`,
+    'BEGIN:VALARM',
+    'TRIGGER:-PT30M',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${summary} starts in 30 minutes`,
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\r\n');
+}
 
 function escapeHtml(s) {
   if (_ctx && typeof _ctx.escapeHtml === 'function') return _ctx.escapeHtml(s);
@@ -470,6 +574,212 @@ async function quickRsvpNight(itemId, status) {
   }
 }
 
+// Resolve poster + backdrop artwork for a scheduled watch night (instant from state/cache, lazy TMDB fetch if missing)
+function resolveNightArtwork(item, title) {
+  const wp = item && item.wp;
+  const titleId = (wp && wp.titleId) || (item && item.virtual && item.virtual.titleId) || null;
+  let poster = (wp && wp.titlePoster) || '';
+  let backdrop = '';
+
+  // 1. Check family catalog first (zero network)
+  const titles = (_ctx && _ctx.state && _ctx.state.titles) || [];
+  const normName = String(title || '').trim().toLowerCase();
+  const catalogHit = titles.find(t =>
+    t && ((titleId && String(t.id) === String(titleId)) || (normName && String(t.name || '').trim().toLowerCase() === normName))
+  );
+  if (catalogHit) {
+    if (!poster && catalogHit.poster) poster = catalogHit.poster;
+    if (catalogHit.backdrop) backdrop = catalogHit.backdrop;
+  }
+
+  const key = normalizeArtKey(titleId, title);
+  if (_artMemory.has(key)) {
+    const cached = _artMemory.get(key);
+    return {
+      poster: poster || (cached && cached.poster) || '',
+      backdrop: backdrop || (cached && cached.backdrop) || ''
+    };
+  }
+
+  const stored = readArtCache()[key];
+  if (stored) {
+    _artMemory.set(key, stored);
+    return {
+      poster: poster || stored.poster || '',
+      backdrop: backdrop || stored.backdrop || ''
+    };
+  }
+
+  // 2. Lazy TMDB enrichment if title is a real movie/show and not already in flight
+  const tmdbKey = _ctx && _ctx.TMDB_KEY;
+  if (tmdbKey && !isGenericNightTitle(title) && (!_artInFlight.has(key)) && (!poster || !backdrop)) {
+    _artInFlight.add(key);
+    fetch(`https://api.themoviedb.org/3/search/multi?api_key=${tmdbKey}&query=${encodeURIComponent(title)}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(json => {
+        const hit = (json && json.results || []).find(r => r && r.media_type !== 'person' && (r.backdrop_path || r.poster_path));
+        const val = hit ? {
+          poster: hit.poster_path ? `https://image.tmdb.org/t/p/w342${hit.poster_path}` : '',
+          backdrop: hit.backdrop_path ? `https://image.tmdb.org/t/p/w780${hit.backdrop_path}` : ''
+        } : { poster: '', backdrop: '' };
+        _artMemory.set(key, val);
+        writeArtCache(key, val);
+        if (val.poster || val.backdrop) {
+          renderFamilyPlannerStrip();
+        }
+      })
+      .catch(() => {
+        _artMemory.set(key, { poster: '', backdrop: '' });
+      })
+      .finally(() => {
+        _artInFlight.delete(key);
+      });
+  }
+
+  return { poster, backdrop };
+}
+
+function renderAttendanceAvatarStrip(counts, members = []) {
+  const byId = new Map((members || []).map(m => [m.id, m]));
+  const ordered = [
+    ...counts.in.map(x => ({ ...x, status: 'in', glyph: '✓' })),
+    ...counts.maybe.map(x => ({ ...x, status: 'maybe', glyph: '?' })),
+    ...counts.waiting.map(x => ({ ...x, status: 'waiting', glyph: '·' })),
+    ...counts.out.map(x => ({ ...x, status: 'out', glyph: '✕' }))
+  ];
+  if (!ordered.length) return '';
+
+  const colorFn = _ctx && typeof _ctx.memberColor === 'function' ? _ctx.memberColor : null;
+  const avatarFn = _ctx && typeof _ctx.avatarContent === 'function' ? _ctx.avatarContent : null;
+
+  const chips = ordered.slice(0, 6).map(p => {
+    const m = byId.get(p.id) || { id: p.id, name: p.name };
+    const bg = colorFn ? colorFn(p.id) : '#e8a04a';
+    const face = avatarFn ? avatarFn(m) : escapeHtml((p.name || '?')[0].toUpperCase());
+    const statusLabel = p.status === 'in' ? 'in' : p.status === 'maybe' ? 'maybe' : p.status === 'out' ? 'out' : 'waiting';
+    return `
+      <span class="fp-av-chip is-${p.status}" title="${escapeHtml(p.name)} (${statusLabel})">
+        <span class="fp-av-dot" style="background:${escapeHtml(bg)}">${face}</span>
+        <span class="fp-av-badge is-${p.status}" aria-hidden="true">${p.glyph}</span>
+      </span>`;
+  }).join('');
+
+  const overflow = ordered.length > 6 ? `<span class="fp-av-more">+${ordered.length - 6}</span>` : '';
+
+  const summaryParts = [];
+  if (counts.in.length) summaryParts.push(`<span class="fp-att in">${counts.in.length} in</span>`);
+  if (counts.maybe.length) summaryParts.push(`<span class="fp-att maybe">${counts.maybe.length} maybe</span>`);
+  if (counts.waiting.length) summaryParts.push(`<span class="fp-att wait">${counts.waiting.length} waiting</span>`);
+  if (counts.out.length) summaryParts.push(`<span class="fp-att out">${counts.out.length} out</span>`);
+
+  return `
+    <div class="fp-att-visual">
+      <div class="fp-av-stack">${chips}${overflow}</div>
+      <div class="fp-att-summary">${summaryParts.join(' · ')}</div>
+    </div>`;
+}
+
+// Export watch night to Apple Calendar / Google Calendar (.ics download)
+function exportNightCalendar(itemId) {
+  const item = findScheduleItemById(itemId);
+  if (!item) { flashToast('Watch night not found.', { kind: 'warn' }); return; }
+  const wp = item.wp;
+  const title = wp ? (wp.titleName || 'Family movie night') : item.virtual.titleName;
+  const url = `${location.origin}/app?wp=${encodeURIComponent(item.id)}`;
+  const ics = buildNightIcsContent({
+    id: item.id,
+    title,
+    startAt: item.startAt,
+    url,
+    description: `Watch night on Couch. RSVP or open live room: ${url}`
+  });
+  try {
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const dlUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = dlUrl;
+    a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'couch-night'}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(dlUrl), 1500);
+    haptic('light');
+    flashToast('Calendar invite ready!', { kind: 'good' });
+  } catch (_) {
+    flashToast('Could not export calendar invite.', { kind: 'warn' });
+  }
+}
+
+// Share watch night via native iOS Share Sheet (iMessage) or clipboard fallback
+async function shareWatchNight(itemId) {
+  const item = findScheduleItemById(itemId);
+  if (!item) { flashToast('Watch night not found.', { kind: 'warn' }); return; }
+  const wp = item.wp;
+  const title = wp ? (wp.titleName || 'Family movie night') : item.virtual.titleName;
+  const tz = wp ? wp.creatorTimeZone : item.virtual.timezone;
+  const whenStr = formatShortDateTime(item.startAt, tz);
+  const url = `${location.origin}/app?wp=${encodeURIComponent(item.id)}`;
+  const text = `🛋️ ${title} — ${whenStr}. Tap to RSVP on Couch:`;
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: `Couch: ${title}`, text, url });
+      haptic('light');
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+  }
+  try {
+    await navigator.clipboard.writeText(`${text} ${url}`);
+    haptic('light');
+    flashToast('Copied invite link for iMessage!', { kind: 'good' });
+  } catch (_) {
+    flashToast(`${title} · ${whenStr}`, { kind: 'info' });
+  }
+}
+
+// 1-tap Nudge for family members who haven't RSVPed yet
+const _lastNudgeAt = new Map();
+async function nudgeWaitingMembers(itemId) {
+  if (!_ctx) return;
+  const item = findScheduleItemById(itemId);
+  if (!item) return;
+  const { state, sendCouchPing } = _ctx;
+  const wp = item.wp;
+  const counts = wp ? getRsvpCounts(wp, state.members) : { in: [], maybe: [], out: [], waiting: (state.members || []).filter(m => !m.archived) };
+  const myId = state.me && state.me.id;
+  const othersWaiting = counts.waiting.filter(w => w.id !== myId);
+
+  if (!othersWaiting.length) {
+    // If only current user or nobody else is waiting, offer quick share invite instead
+    shareWatchNight(itemId);
+    return;
+  }
+
+  const last = _lastNudgeAt.get(itemId) || 0;
+  if (Date.now() - last < 60_000) {
+    flashToast('Already nudged just now — give them a moment.', { kind: 'info' });
+    return;
+  }
+  _lastNudgeAt.set(itemId, Date.now());
+
+  const pingable = othersWaiting.filter(w => {
+    const m = (state.members || []).find(x => x && x.id === w.id);
+    return m && m.uid;
+  });
+
+  if (pingable.length && typeof sendCouchPing === 'function') {
+    for (const w of pingable) {
+      try { await sendCouchPing(w.id); } catch (_) {}
+    }
+    haptic('light');
+    const names = pingable.map(w => w.name).join(', ');
+    flashToast(`Nudged ${names} on iPhone!`, { kind: 'good' });
+  } else {
+    shareWatchNight(itemId);
+  }
+}
+
 // === Render Tonight-tab "Family Watch Nights" Strip ===
 export function renderFamilyPlannerStrip() {
   if (!_ctx) return;
@@ -502,7 +812,7 @@ export function renderFamilyPlannerStrip() {
       </div>
       <div class="fp-head-actions">
         <button type="button" class="fp-head-btn accent" onclick="openPlanNightModal()">+ Plan night</button>
-        <button type="button" class="fp-head-btn" onclick="openPlanNightModal({ recurring: true })">↻ Recurring</button>
+        <button type="button" class="fp-head-btn" onclick="openPlanNightModal({ recurring: true })">↻ Weekly</button>
         <button type="button" class="fp-head-btn" onclick="openWeekView()">Calendar</button>
       </div>
     </div>`;
@@ -512,9 +822,10 @@ export function renderFamilyPlannerStrip() {
       <div class="fp-card-shell">
         ${headerHtml}
         <div class="fp-empty">
-          <p>No family watch nights on the calendar yet. Set up a recurring Friday Movie Night or plan a one-off watch night in seconds.</p>
+          <div class="fp-empty-art" aria-hidden="true">🎬</div>
+          <p>No watch nights on the calendar yet. Lock in a weekly Friday Movie Night or plan a one-off screening in seconds.</p>
           <div class="fp-empty-ctas">
-            <button type="button" class="fp-pill primary" onclick="openPlanNightModal({ recurring: true })">Set up recurring night</button>
+            <button type="button" class="fp-pill primary" onclick="openPlanNightModal({ recurring: true })">Set up weekly night</button>
             <button type="button" class="fp-pill" onclick="openPlanNightModal()">Plan one night</button>
           </div>
         </div>
@@ -527,10 +838,15 @@ export function renderFamilyPlannerStrip() {
     const title = wp ? (wp.titleName || 'Family movie night') : item.virtual.titleName;
     const tz = wp ? wp.creatorTimeZone : item.virtual.timezone;
     const whenStr = formatShortDateTime(item.startAt, tz);
+    const countdown = formatCountdownBadge(item.startAt, wp && wp.status, now, tz);
     const myStatus = wp ? getMyRsvpStatus(wp, myId) : null;
     const counts = wp ? getRsvpCounts(wp, state.members) : { in: [], maybe: [], out: [], waiting: (state.members || []).filter(m => !m.archived) };
     const safeId = escapeHtml(item.id);
     const canDirect = canDirectlyAlterNight(wp, myUid, isParent);
+    const art = resolveNightArtwork(item, title);
+    const bgUrl = art.backdrop || art.poster || '';
+    const hasArt = !!bgUrl;
+    const othersWaiting = counts.waiting.filter(w => w.id !== myId);
 
     // Open change proposals on this night
     const proposals = (wp && wp.changeProposals && typeof wp.changeProposals === 'object')
@@ -553,30 +869,52 @@ export function renderFamilyPlannerStrip() {
         </div>`;
     }).join('');
 
-    const attendanceBits = [];
-    if (counts.in.length) attendanceBits.push(`<span class="fp-att in">${counts.in.length} in</span>`);
-    if (counts.maybe.length) attendanceBits.push(`<span class="fp-att maybe">${counts.maybe.length} maybe</span>`);
-    if (counts.out.length) attendanceBits.push(`<span class="fp-att out">${counts.out.length} out</span>`);
-    if (counts.waiting.length) attendanceBits.push(`<span class="fp-att wait">${counts.waiting.length} waiting</span>`);
-
+    const attHtml = renderAttendanceAvatarStrip(counts, state.members);
     const openHandler = wp ? `openWatchpartyLive('${safeId}')` : `openAlterNightModal('${safeId}')`;
+    const heroStyle = hasArt
+      ? `style="background-image:linear-gradient(180deg, rgba(16,13,11,0.32) 0%, rgba(16,13,11,0.72) 52%, rgba(16,13,11,0.95) 86%, rgba(20,17,15,0.99) 100%), url('${escapeHtml(bgUrl)}')"`
+      : '';
+    const posterThumbHtml = art.poster
+      ? `<img class="fp-poster-thumb" src="${escapeHtml(art.poster)}" alt="" loading="lazy" />`
+      : `<div class="fp-poster-thumb fp-poster-fallback" aria-hidden="true">🍿</div>`;
+
+    const nudgeBtnHtml = othersWaiting.length
+      ? `<button type="button" class="fp-util-btn accent" onclick="event.stopPropagation();nudgeWaitingMembers('${safeId}')" title="Send a quick push reminder">🔔 Nudge ${othersWaiting.length}</button>`
+      : '';
 
     return `
-      <div class="fp-night-card ${item.isRecurring ? 'is-recurring' : ''} ${myStatus === 'out' ? 'is-out' : ''}">
-        <div class="fp-night-top" onclick="${openHandler}">
-          <div class="fp-night-meta-row">
-            <span class="fp-when">${escapeHtml(whenStr)}</span>
+      <div class="fp-night-card ${item.isRecurring ? 'is-recurring' : ''} ${myStatus === 'out' ? 'is-out' : ''} ${hasArt ? 'has-art' : 'is-cinema-ticket'}">
+        <div class="fp-night-hero" ${heroStyle} onclick="${openHandler}">
+          <div class="fp-night-badges">
+            <span class="fp-countdown-pill tone-${escapeHtml(countdown.tone)}">
+              ${countdown.tone === 'live' ? '<span class="fp-live-dot" aria-hidden="true"></span>' : ''}${escapeHtml(countdown.label)}
+            </span>
             ${item.isRecurring ? '<span class="fp-rec-badge">↻ Weekly</span>' : ''}
           </div>
-          <div class="fp-night-title">${escapeHtml(title)}</div>
-          <div class="fp-att-row">${attendanceBits.join(' · ')}</div>
+          <div class="fp-night-hero-main">
+            ${posterThumbHtml}
+            <div class="fp-night-hero-copy">
+              <div class="fp-when">${escapeHtml(whenStr)}</div>
+              <div class="fp-night-title">${escapeHtml(title)}</div>
+            </div>
+          </div>
         </div>
-        ${proposalHtml}
-        <div class="fp-rsvp-row" role="group" aria-label="RSVP for ${escapeHtml(title)}">
-          <button type="button" class="fp-rsvp-btn ${myStatus === 'in' ? 'on-in' : ''}" onclick="quickRsvpNight('${safeId}','in')">✓ In</button>
-          <button type="button" class="fp-rsvp-btn ${myStatus === 'maybe' ? 'on-maybe' : ''}" onclick="quickRsvpNight('${safeId}','maybe')">? Maybe</button>
-          <button type="button" class="fp-rsvp-btn ${myStatus === 'out' ? 'on-out' : ''}" onclick="quickRsvpNight('${safeId}','out')">✕ Out</button>
-          <button type="button" class="fp-rsvp-btn alter" onclick="openAlterNightModal('${safeId}')">${canDirect ? '✎ Alter' : '⇄ Suggest'}</button>
+        <div class="fp-night-body">
+          <div class="fp-att-bar">
+            ${attHtml}
+            <div class="fp-util-actions">
+              ${nudgeBtnHtml}
+              <button type="button" class="fp-util-btn" onclick="event.stopPropagation();exportNightCalendar('${safeId}')" aria-label="Add ${escapeHtml(title)} to calendar" title="Add to Apple Calendar">📅 Cal</button>
+              <button type="button" class="fp-util-btn" onclick="event.stopPropagation();shareWatchNight('${safeId}')" aria-label="Share ${escapeHtml(title)}" title="Share to iMessage">↗ Share</button>
+            </div>
+          </div>
+          ${proposalHtml}
+          <div class="fp-rsvp-row" role="group" aria-label="RSVP for ${escapeHtml(title)}">
+            <button type="button" class="fp-rsvp-btn ${myStatus === 'in' ? 'on-in' : ''}" onclick="quickRsvpNight('${safeId}','in')">✓ In</button>
+            <button type="button" class="fp-rsvp-btn ${myStatus === 'maybe' ? 'on-maybe' : ''}" onclick="quickRsvpNight('${safeId}','maybe')">? Maybe</button>
+            <button type="button" class="fp-rsvp-btn ${myStatus === 'out' ? 'on-out' : ''}" onclick="quickRsvpNight('${safeId}','out')">✕ Out</button>
+            <button type="button" class="fp-rsvp-btn alter" onclick="openAlterNightModal('${safeId}')">${canDirect ? '✎ Alter' : '⇄ Suggest'}</button>
+          </div>
         </div>
       </div>`;
   }).join('');
@@ -1512,6 +1850,32 @@ export function initFamilyPlanner(ctx) {
   window.dismissCurrentActionPopup = dismissCurrentActionPopup;
   window.handlePopupAction = handlePopupAction;
   window.quickRsvpNight = quickRsvpNight;
+  window.exportNightCalendar = exportNightCalendar;
+  window.shareWatchNight = shareWatchNight;
+  window.nudgeWaitingMembers = nudgeWaitingMembers;
+  window.shareFamilyInvite = async () => {
+    const code = (_ctx && _ctx.state && _ctx.state.familyCode) || '';
+    const url = `${location.origin}/app`;
+    const text = code
+      ? `Pull up a seat on our Couch! Open ${url} and enter code: ${code}`
+      : `Pull up a seat on our Couch: ${url}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Join our Couch', text, url });
+        haptic('light');
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      haptic('light');
+      flashToast(code ? `Copied invite & code (${code})!` : 'Copied invite link!', { kind: 'good' });
+    } catch (_) {
+      if (typeof window.openInviteShare === 'function') window.openInviteShare();
+    }
+  };
   window.voteChangeProposal = voteChangeProposal;
   window.resolveChangeProposal = resolveChangeProposal;
   window.showForegroundPushPopup = showForegroundPushPopup;
