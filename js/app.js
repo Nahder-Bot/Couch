@@ -6352,14 +6352,15 @@ function renderTonight() {
     // call below the empty-state guards.
     const heroEl0 = document.getElementById('tonight-hero-container');
     if (heroEl0) heroEl0.innerHTML = '';
-    el.innerHTML = `<div class="queue-empty">
-      <span class="emoji">🛋️</span>
+    el.innerHTML = `<div class="queue-empty queue-empty--aaa">
+      <div class="queue-empty-badge" aria-hidden="true">🍿</div>
       <strong>Your couch is fresh</strong>
-      Nothing in queue yet. What should be the first?
+      <p class="queue-empty-copy">Nothing in the family queue yet — add a few favorites or browse themed packs to get Tonight rolling.</p>
       <div class="queue-empty-cta">
-        <button class="tc-primary" type="button" onclick="showScreen('add')">Add a title</button>
-        <button class="tc-secondary" type="button" onclick="trakt.connect()">Connect Trakt to import history</button>
+        <button class="tc-primary" type="button" onclick="showScreen('add')">+ Browse &amp; add movies</button>
+        <button class="tc-secondary" type="button" onclick="openPlanNightModal({ recurring: true })">↻ Plan a weekly night</button>
       </div>
+      <button class="link-btn queue-empty-trakt" type="button" onclick="trakt.connect()">Or import history from Trakt &rsaquo;</button>
     </div>`;
     countEl.textContent = '';
     if (actionsEl) actionsEl.innerHTML = '';
@@ -21065,7 +21066,10 @@ initFamilyPlanner({
   isCurrentUserParent,
   activateFocusTrap,
   deactivateFocusTrap,
-  showScreen
+  showScreen,
+  avatarContent,
+  memberColor,
+  sendCouchPing: (...args) => window.sendCouchPing && window.sendCouchPing(...args)
 });
 
 boot();

@@ -583,9 +583,16 @@
          F4 "Who picks tonight" section CUT per REFR-02. #picker-sheet-bg modal preserved below. -->
 
     <!-- (1) Tonight status — replaces bare hero with status-aware top block -->
-    <div class="tab-hero">
-      <div class="tab-hero-eyebrow" id="family-hero-eyebrow">Your couch</div>
-      <h2 class="tab-hero-title"><span class="accent-piece" id="family-hero-title">Everyone on the couch</span></h2>
+    <div class="tab-hero family-hero-card">
+      <div class="family-hero-top">
+        <div>
+          <div class="tab-hero-eyebrow" id="family-hero-eyebrow">Your couch</div>
+          <h2 class="tab-hero-title"><span class="accent-piece" id="family-hero-title">Everyone on the couch</span></h2>
+        </div>
+        <button type="button" class="family-invite-cta" onclick="shareFamilyInvite()" aria-label="Invite family member">
+          <span aria-hidden="true">＋</span> Invite
+        </button>
+      </div>
       <!-- NEW: tonight-status block immediately after title, populated by renderTonightStatus() -->
       <div id="family-tonight-status" class="family-tonight-status"></div>
       <div class="tab-stat-grid" id="family-hero-stats"></div>
@@ -793,66 +800,76 @@
     <div class="settings-cluster" data-cluster="admin">
       <div class="tab-section-h settings-cluster-h"><span>ADMIN</span></div>
 
-      <!-- Owner-only: sub-grouped into Security / Members / Lifecycle.
+      <!-- Owner-only: sub-grouped into Security / Members / Lifecycle inside a clean collapsible
+           accordion so the Account tab stays calm and scannable on iPhone.
            Hidden by default; renderOwnerSettings() un-hides when state.auth.uid === state.ownerUid. -->
       <div class="tab-section owner-only" id="settings-owner" style="display:none;">
-        <div class="tab-section-h"><span>Group admin</span></div>
+        <details class="owner-admin-details">
+          <summary class="owner-admin-summary">
+            <div>
+              <div class="owner-admin-title">Group admin &amp; security</div>
+              <div class="owner-admin-sub">Password, guest passes, member claims &amp; ownership</div>
+            </div>
+            <span class="owner-admin-chev" aria-hidden="true">▾</span>
+          </summary>
+          <div class="owner-admin-body">
+            <!-- Sub-cluster 3a: Security (password + guest invites) -->
+            <div class="owner-subcluster" data-subcluster="security">
+              <h4 class="settings-subcluster-h">Security</h4>
 
-        <!-- Sub-cluster 3a: Security (password + guest invites) -->
-        <div class="owner-subcluster" data-subcluster="security">
-          <h4 class="settings-subcluster-h">Security</h4>
+              <div class="settings-row">
+                <label class="settings-row-label">Group password</label>
+                <p class="settings-row-hint">Require a password to join this group. Minimum 4 characters.</p>
+                <input id="settings-password-input" type="password" placeholder="New password" autocomplete="new-password" />
+                <button class="pill" onclick="submitGroupPassword()">Save password</button>
+              </div>
 
-          <div class="settings-row">
-            <label class="settings-row-label">Group password</label>
-            <p class="settings-row-hint">Require a password to join this group. Minimum 4 characters.</p>
-            <input id="settings-password-input" type="password" placeholder="New password" autocomplete="new-password" />
-            <button class="pill" onclick="submitGroupPassword()">Save password</button>
+              <div class="settings-row">
+                <label class="settings-row-label">Invite a guest</label>
+                <p class="settings-row-hint">Generate a timed invite link — grandma for a week, friend for a night.</p>
+                <select id="settings-guest-duration">
+                  <option value="86400000">1 day</option>
+                  <option value="604800000" selected>1 week</option>
+                  <option value="2592000000">30 days</option>
+                </select>
+                <button class="pill" onclick="createGuestInvite()">Generate invite link</button>
+                <div id="settings-guest-link-out" class="link-out"></div>
+              </div>
+            </div>
+
+            <!-- Sub-cluster 3b: Members (claim existing members + ownership transfer) -->
+            <div class="owner-subcluster" data-subcluster="members">
+              <h4 class="settings-subcluster-h">Members</h4>
+
+              <!-- Plan 5.8 D-14: Claim-your-members panel. Lists unclaimed adult members (no uid, no managedBy).
+                   Owner mints a per-member link via mintClaimTokens CF, then shares each link with the recipient. -->
+              <div class="settings-row">
+                <label class="settings-row-label">Claim your members</label>
+                <p class="settings-row-hint">Send each existing member a link so their account takes over their voting history.</p>
+                <div id="settings-claim-list"></div>
+                <button class="pill" onclick="mintAllMigrationClaims()">Generate links for all unclaimed</button>
+              </div>
+
+              <div class="settings-row">
+                <label class="settings-row-label">Transfer ownership</label>
+                <p class="settings-row-hint">Hand ownership to another authed member. Cannot be undone without the new owner's action.</p>
+                <select id="settings-transfer-target"></select>
+                <button class="pill warn" onclick="transferOwnershipTo()">Transfer ownership</button>
+              </div>
+            </div>
+
+            <!-- Sub-cluster 3c: Lifecycle (grace banner + future: delete group) -->
+            <div class="owner-subcluster" data-subcluster="lifecycle">
+              <h4 class="settings-subcluster-h">Lifecycle</h4>
+
+              <!-- Plan 5.8 D-14: migration grace banner — days remaining until unclaimed members go read-only.
+                   Rendered by renderGraceBanner() on settings open + state.settings snapshot updates. -->
+              <div class="settings-row grace-banner" id="settings-grace-banner" style="display:none;">
+                <p><strong>Migration grace period:</strong> <span id="grace-days-remaining">—</span> days remaining. After this, unclaimed members go read-only until they claim their profile.</p>
+              </div>
+            </div>
           </div>
-
-          <div class="settings-row">
-            <label class="settings-row-label">Invite a guest</label>
-            <p class="settings-row-hint">Generate a timed invite link — grandma for a week, friend for a night.</p>
-            <select id="settings-guest-duration">
-              <option value="86400000">1 day</option>
-              <option value="604800000" selected>1 week</option>
-              <option value="2592000000">30 days</option>
-            </select>
-            <button class="pill" onclick="createGuestInvite()">Generate invite link</button>
-            <div id="settings-guest-link-out" class="link-out"></div>
-          </div>
-        </div>
-
-        <!-- Sub-cluster 3b: Members (claim existing members + ownership transfer) -->
-        <div class="owner-subcluster" data-subcluster="members">
-          <h4 class="settings-subcluster-h">Members</h4>
-
-          <!-- Plan 5.8 D-14: Claim-your-members panel. Lists unclaimed adult members (no uid, no managedBy).
-               Owner mints a per-member link via mintClaimTokens CF, then shares each link with the recipient. -->
-          <div class="settings-row">
-            <label class="settings-row-label">Claim your members</label>
-            <p class="settings-row-hint">Send each existing member a link so their account takes over their voting history.</p>
-            <div id="settings-claim-list"></div>
-            <button class="pill" onclick="mintAllMigrationClaims()">Generate links for all unclaimed</button>
-          </div>
-
-          <div class="settings-row">
-            <label class="settings-row-label">Transfer ownership</label>
-            <p class="settings-row-hint">Hand ownership to another authed member. Cannot be undone without the new owner's action.</p>
-            <select id="settings-transfer-target"></select>
-            <button class="pill warn" onclick="transferOwnershipTo()">Transfer ownership</button>
-          </div>
-        </div>
-
-        <!-- Sub-cluster 3c: Lifecycle (grace banner + future: delete group) -->
-        <div class="owner-subcluster" data-subcluster="lifecycle">
-          <h4 class="settings-subcluster-h">Lifecycle</h4>
-
-          <!-- Plan 5.8 D-14: migration grace banner — days remaining until unclaimed members go read-only.
-               Rendered by renderGraceBanner() on settings open + state.settings snapshot updates. -->
-          <div class="settings-row grace-banner" id="settings-grace-banner" style="display:none;">
-            <p><strong>Migration grace period:</strong> <span id="grace-days-remaining">—</span> days remaining. After this, unclaimed members go read-only until they claim their profile.</p>
-          </div>
-        </div>
+        </details>
       </div>
 
       <!-- Keyboard shortcuts: tiniest treatment -->
