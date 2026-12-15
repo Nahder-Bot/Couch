@@ -6469,21 +6469,39 @@ a:focus:not(:focus-visible),
 .couch-viz-container .pill.chip.in .chip-name { color: var(--ink); font-weight: 600; }
 .couch-viz-compact .couch-headline-row { margin: 8px auto 10px; }
 .couch-viz-compact .chip-roster { margin: 6px auto 10px; gap: 12px 10px; }
-.couch-viz-container .pill-actions { margin-bottom: 6px; }
-.couch-viz-container .pill-actions .action-link {
-  min-height: 36px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(245, 237, 224, 0.12);
-  background: rgba(245, 237, 224, 0.04);
-  color: var(--ink-warm);
-  font-size: 12px;
-  font-weight: 500;
+.couch-viz-container .pill-actions,
+.couch-viz-container .chip-action-row {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 6px;
 }
-.couch-viz-container .pill-actions .action-link:hover {
+.couch-viz-container .pill-actions .action-link,
+.couch-viz-container .chip-action-row .action-link {
+  min-height: 38px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 237, 224, 0.14);
+  background: rgba(245, 237, 224, 0.05);
+  color: var(--ink-warm);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.couch-viz-container .pill-actions .action-link:hover,
+.couch-viz-container .chip-action-row .action-link:hover {
   border-color: rgba(232, 160, 74, 0.45);
   color: var(--ink);
   background: rgba(232, 160, 74, 0.09);
+}
+/* Use true Fraunces 600 (eliminates faux-bold Instrument Serif synthesis on headings) */
+.couch-headline-text .couch-headline,
+.fp-title,
+.fp-night-title,
+.fp-popup-headline,
+.fp-inbox-headline {
+  font-family: 'Fraunces', Georgia, serif;
+  font-weight: 600;
+  font-style: normal;
 }
 
 /* 3. Smart Context-Aware Tonight Priority Stack (A1) & tucked Pick'em (A2) */
