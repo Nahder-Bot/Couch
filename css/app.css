@@ -6420,3 +6420,322 @@ body.picker-ui-hidden #picker-sheet-bg { display: none !important; }
   flex-shrink: 0;
 }
 
+/* =========================================================================
+   AAA Streamline & iPhone Visual Craft Pass (couch-v51)
+   ========================================================================= */
+
+/* 1. Suppress sticky tap/mouse focus boxes while preserving keyboard :focus-visible */
+button:focus:not(:focus-visible),
+a:focus:not(:focus-visible),
+[role="button"]:focus:not(:focus-visible),
+[role="tab"]:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+/* 2. Fix .pill.chip avatar double-ring capsule collision on Tonight roster */
+.couch-viz-container .pill.chip,
+.couch-viz-container .pill.chip.in,
+.couch-viz-container .pill.chip.out,
+.couch-viz-container .pill.chip.me,
+.couch-viz-container .pill.chip.me.in,
+.couch-viz-container .pill.chip.me.out {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 14px;
+  padding: 2px 4px;
+}
+.couch-viz-container .pill.chip .av {
+  border: 2px solid rgba(245, 237, 224, 0.16);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+}
+.couch-viz-container .pill.chip.in .av,
+.couch-viz-container .pill.chip.me.in .av {
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 3px rgba(232, 160, 74, 0.18), 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+.couch-viz-container .pill.chip.out .av {
+  border: 1.5px dashed rgba(245, 237, 224, 0.24);
+  opacity: 0.62;
+  box-shadow: none;
+}
+.couch-viz-container .pill.chip .chip-name {
+  margin-top: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-warm);
+}
+.couch-viz-container .pill.chip.in .chip-name { color: var(--ink); font-weight: 600; }
+.couch-viz-compact .couch-headline-row { margin: 8px auto 10px; }
+.couch-viz-compact .chip-roster { margin: 6px auto 10px; gap: 12px 10px; }
+.couch-viz-container .pill-actions { margin-bottom: 6px; }
+.couch-viz-container .pill-actions .action-link {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 237, 224, 0.12);
+  background: rgba(245, 237, 224, 0.04);
+  color: var(--ink-warm);
+  font-size: 12px;
+  font-weight: 500;
+}
+.couch-viz-container .pill-actions .action-link:hover {
+  border-color: rgba(232, 160, 74, 0.45);
+  color: var(--ink);
+  background: rgba(232, 160, 74, 0.09);
+}
+
+/* 3. Smart Context-Aware Tonight Priority Stack (A1) & tucked Pick'em (A2) */
+.tonight-priority-stack {
+  display: flex;
+  flex-direction: column;
+}
+.tonight-priority-stack.watch-nights-first #family-planner-strip { order: 1; }
+.tonight-priority-stack.watch-nights-first #tonight-hero-container { order: 2; }
+.tonight-priority-stack.hero-first #tonight-hero-container { order: 1; }
+.tonight-priority-stack.hero-first #family-planner-strip { order: 2; }
+.pe-tonight-tucked { display: none !important; }
+
+/* 4. Header Bell & Watch Nights AAA Glass Craft + 44pt Apple HIG Touch Targets */
+.notif-bell-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: rgba(245, 237, 224, 0.05);
+  border: 1px solid rgba(245, 237, 224, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.fp-card-shell {
+  background: linear-gradient(180deg, rgba(36, 30, 25, 0.94) 0%, rgba(24, 20, 17, 0.98) 100%);
+  border: 1px solid rgba(245, 237, 224, 0.10);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(245, 237, 224, 0.07);
+  border-radius: 18px;
+  padding: 16px;
+}
+.fp-title {
+  font-weight: 600;
+  font-size: 21px;
+  letter-spacing: -0.015em;
+}
+.fp-night-title {
+  font-weight: 600;
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+.fp-night-card {
+  background: rgba(20, 17, 15, 0.72);
+  border: 1px solid rgba(245, 237, 224, 0.09);
+  border-radius: 14px;
+  padding: 14px;
+}
+.fp-head-btn {
+  min-height: 40px;
+  padding: 8px 13px;
+  font-size: 12px;
+}
+.fp-rsvp-btn {
+  min-height: 44px;
+  font-size: 12px;
+  border-radius: 11px;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.fp-rsvp-btn:active { transform: scale(0.97); }
+.fp-chip { min-height: 40px; padding: 8px 13px; }
+.series-member-chip { min-height: 40px; padding: 8px 14px; }
+
+/* 5. Centered, full-height modal secondary buttons (fixes 25.6px left-aligned Cancel / CTA pills) */
+.modal-btn-block,
+.pill.modal-btn-block {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* 6. AAA Sign-In Screen Hierarchy (above-the-fold fit, Apple/Google primary, warm links, no dup footer) */
+#signin-screen .signin-header { margin: 24px 0 22px; }
+#signin-screen .provider-btn {
+  min-height: 50px;
+  border-radius: 14px;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-style: normal;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: transform 120ms ease, opacity 140ms ease, background 140ms ease;
+}
+#signin-screen .provider-btn:active { transform: scale(0.985); }
+#signin-screen .provider-apple {
+  background: #f5ede0;
+  color: #14110f;
+  border: 1px solid rgba(245, 237, 224, 0.9);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+#signin-screen .provider-google {
+  background: rgba(245, 237, 224, 0.08);
+  color: #f5ede0;
+  border: 1px solid rgba(245, 237, 224, 0.18);
+  box-shadow: none;
+}
+#signin-screen .provider-email,
+#signin-screen .provider-phone {
+  background: rgba(232, 160, 74, 0.15);
+  color: var(--accent);
+  border: 1px solid rgba(232, 160, 74, 0.42);
+  box-shadow: none;
+  min-height: 44px;
+}
+#signin-screen .signin-more {
+  background: rgba(245, 237, 224, 0.04);
+  border: 1px solid rgba(245, 237, 224, 0.12);
+  border-radius: 14px;
+  padding: 0;
+  overflow: hidden;
+}
+#signin-screen .signin-more summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 12px 16px;
+  color: var(--ink-warm);
+  font-size: 14px;
+  font-weight: 500;
+}
+#signin-screen .signin-more summary::after {
+  content: '▾';
+  font-size: 13px;
+  color: var(--ink-dim);
+  transition: transform 180ms ease;
+}
+#signin-screen .signin-more[open] summary::after { transform: rotate(180deg); }
+#signin-screen .signin-more-body { padding: 4px 14px 14px; gap: 14px; }
+#signin-screen .signin-zones--new { margin-top: 14px; }
+#signin-screen .signin-footer {
+  margin-top: 20px;
+  color: var(--ink-dim);
+  font-size: 12px;
+}
+#signin-screen .signin-footer a {
+  color: var(--ink-warm);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 6px 4px;
+  display: inline-block;
+}
+#signin-screen .signin-footer a:hover { color: var(--accent); }
+.legal-footer--hidden-in-app { display: none !important; }
+
+/* 7. Screen Bottom Nav Clearance + Italic Heading Overhang Fix + Queue / Add / Settings Polish */
+.screen {
+  padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+}
+.tab-hero-title,
+.tab-hero-title .accent-piece {
+  padding-right: 0.18em;
+}
+#screen-library .filter-tab {
+  min-height: 40px;
+  padding: 8px 14px;
+}
+#screen-library input[type="checkbox"],
+.t-paid-toggle input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+#screen-library .t-paid-toggle,
+#screen-library label {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Add tab: tucked Live Sports & Pick'em hub + larger quick-add targets */
+.add-sports-hub {
+  margin: 24px 0 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+.add-sports-hub-label {
+  font-size: var(--t-eyebrow);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.add-pickem-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 10px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-warm);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.add-pickem-btn:hover { border-color: var(--accent); color: var(--ink); }
+#screen-add .discover-add,
+#screen-add .quick-add-btn {
+  min-width: 38px;
+  min-height: 38px;
+}
+#screen-add .mood-chip {
+  min-height: 40px;
+}
+
+/* Settings tab: comfortable touch targets & collapsible secondary notification settings */
+#screen-settings .pill {
+  min-height: 40px;
+  padding: 8px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+#screen-settings .series-row-actions button {
+  min-height: 40px;
+  padding: 8px 14px;
+}
+.notif-more-details {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.notif-more-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 6px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-warm);
+}
+.notif-more-summary::-webkit-details-marker { display: none; }
+.notif-more-summary::after {
+  content: '▾';
+  color: var(--ink-dim);
+  font-size: 13px;
+}
+.notif-more-details[open] .notif-more-summary::after { content: '▴'; }
+.notif-more-list { padding-top: 4px; }
+

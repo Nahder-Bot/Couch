@@ -288,6 +288,16 @@ export function buildFamilyActionQueue(watchparties = [], seriesList = [], myMem
   return actions;
 }
 
+export function shouldWatchNightsLead(watchparties = [], seriesList = [], myMemberId, myUid, isParentOrOwner, nowMs = Date.now()) {
+  const schedule = buildUpcomingFamilySchedule(watchparties, seriesList, nowMs, 2);
+  for (const item of schedule) {
+    if (item.wp && item.wp.status === 'active') return true;
+    if (item.startAt >= nowMs - 30 * 60 * 1000 && (item.startAt - nowMs) <= 24 * 60 * 60 * 1000) return true;
+  }
+  const actions = buildFamilyActionQueue(watchparties, seriesList, myMemberId, myUid, isParentOrOwner, nowMs);
+  return actions.length > 0;
+}
+
 export function buildChangeSummary({ actorName, titleName, newStartAt, newTitleName, skipNight, tz }) {
   const who = actorName || 'Someone';
   const show = titleName || 'watch night';
@@ -474,6 +484,15 @@ export function renderFamilyPlannerStrip() {
   const myUid = state.auth && state.auth.uid;
   const isParent = typeof isCurrentUserParent === 'function' ? isCurrentUserParent() : false;
   const activeSeriesCount = (state.series || []).filter(s => s && s.status !== 'ended').length;
+
+  // Smart context-aware Tonight priority (A1): lead with Watch Nights if a night is live,
+  // within 24h, or has an open proposal / unanswered 48h check-in; else lead with Tonight Hero.
+  const stackEl = document.getElementById('tonight-priority-stack');
+  if (stackEl) {
+    const nightsFirst = shouldWatchNightsLead(state.watchparties, state.series, myId, myUid, isParent, now);
+    stackEl.classList.toggle('watch-nights-first', nightsFirst);
+    stackEl.classList.toggle('hero-first', !nightsFirst);
+  }
 
   const headerHtml = `
     <div class="fp-head">
@@ -1498,7 +1517,7 @@ export function initFamilyPlanner(ctx) {
   window.showForegroundPushPopup = showForegroundPushPopup;
   window.openFamilyPlanner = () => openPlanNightModal();
   window.openFamilySeriesManager = () => {
-    if (_ctx && typeof _ctx.showScreen === 'function') _ctx.showScreen('account');
+    if (_ctx && typeof _ctx.showScreen === 'function') _ctx.showScreen('settings');
     setTimeout(() => {
       const card = document.getElementById('series-list-card');
       if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });

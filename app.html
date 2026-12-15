@@ -202,27 +202,32 @@
 
     <div class="signin-divider"><span>or</span></div>
 
-    <div class="signin-email">
-      <input id="signin-email-input" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" />
-      <button id="signin-email-btn" class="provider-btn provider-email" onclick="handleSigninEmail()">Send sign-in link</button>
-    </div>
+    <details class="signin-more">
+      <summary>Use email link or phone</summary>
+      <div class="signin-more-body">
+        <div class="signin-email">
+          <input id="signin-email-input" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" />
+          <button id="signin-email-btn" class="provider-btn provider-email" onclick="handleSigninEmail()">Send sign-in link</button>
+        </div>
 
-    <!-- Plan 09-07a (absorbs 05x-account-linking #6): sign-in with password, shown
-         only when a user has previously set one. Mirrors the email-link input above. -->
-    <div id="signin-password-row" class="signin-password" style="display:none;">
-      <input id="signin-password-input" type="password" autocomplete="current-password" placeholder="Password" />
-      <button id="signin-password-btn" class="provider-btn provider-email" onclick="handleSigninPassword()">Sign in with password</button>
-    </div>
+        <!-- Plan 09-07a (absorbs 05x-account-linking #6): sign-in with password, shown
+             only when a user has previously set one. Mirrors the email-link input above. -->
+        <div id="signin-password-row" class="signin-password" style="display:none;">
+          <input id="signin-password-input" type="password" autocomplete="current-password" placeholder="Password" />
+          <button id="signin-password-btn" class="provider-btn provider-email" onclick="handleSigninPassword()">Sign in with password</button>
+        </div>
 
-    <div class="signin-phone">
-      <input id="signin-phone-input" type="tel" inputmode="tel" autocomplete="tel" placeholder="+1 555 123 4567" />
-      <!-- RecaptchaVerifier must bind to a CLICKABLE element. This button is the verifier anchor. -->
-      <button id="signin-phone-send" class="provider-btn provider-phone" onclick="handleSigninPhoneSend()">Send code</button>
-      <div id="signin-phone-code-wrap" style="display:none">
-        <input id="signin-phone-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" />
-        <button id="signin-phone-verify" class="provider-btn provider-phone" onclick="handleSigninPhoneVerify()">Verify</button>
+        <div class="signin-phone">
+          <input id="signin-phone-input" type="tel" inputmode="tel" autocomplete="tel" placeholder="+1 555 123 4567" />
+          <!-- RecaptchaVerifier must bind to a CLICKABLE element. This button is the verifier anchor. -->
+          <button id="signin-phone-send" class="provider-btn provider-phone" onclick="handleSigninPhoneSend()">Send code</button>
+          <div id="signin-phone-code-wrap" style="display:none">
+            <input id="signin-phone-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" />
+            <button id="signin-phone-verify" class="provider-btn provider-phone" onclick="handleSigninPhoneVerify()">Verify</button>
+          </div>
+        </div>
       </div>
-    </div>
+    </details>
   </div>
 
   <div class="signin-zones signin-zones--new">
@@ -345,28 +350,21 @@
          Phase 16.4 — compact chip-bar variant (initials only, single row) so a 7-member family
          doesn't burn ~300px of vertical space here. -->
     <div id="couch-viz-container" class="couch-viz-container couch-viz-compact" aria-label="Who's on the couch tonight"></div>
-    <!-- Phase 16.4 — Cinematic top-match hero. Rendered by renderTonightHero() in js/app.js.
-         Full-bleed backdrop poster, Fraunces title overlay, provider badge + CTA. The "hook"
-         that pulls users in — first content surface after the roster. Hidden when no matches
-         exist (handled by the renderer). -->
-    <div id="tonight-hero-container" class="tonight-hero-container"></div>
-    <!-- Phase 28 / PICK-28-03 — Pick'em sub-surface inline-link affordance.
-         Hidden by default; renderPickemTonightLink() in js/app.js toggles visibility based
-         on whether the current week's slate has upcoming games for any active league
-         (UFC excluded per D-17 update 2). Tap → openPickemSurface() in js/app.js. -->
-    <div id="pe-tonight-link-container" class="tab-hero-sub-row" hidden>
-      <!-- JS rewrites the inner content with slate context once renderPickemTonightLink() runs.
-           Static fallback copy "Open pick'em" lives here so the smoke contract `contains` check
-           sees the literal even before any user opens the app. -->
+    <!-- Smart context-aware top stack (A1): Watch Nights leads when a night is live, within 24h,
+         or has a pending RSVP/change proposal; otherwise Tonight's Cinematic Hero Pick leads. -->
+    <div id="tonight-priority-stack" class="tonight-priority-stack">
+      <div id="tonight-hero-container" class="tonight-hero-container"></div>
+      <div id="family-planner-strip"></div>
+    </div>
+    <!-- Phase 28 / PICK-28-03 — Pick'em sub-surface inline-link affordance (tucked off Tonight
+         per family streamline; Pick'em remains reachable from Add → Live Sports & Pick'em). -->
+    <div id="pe-tonight-link-container" class="tab-hero-sub-row pe-tonight-tucked" hidden>
+      <!-- Static fallback copy "Open pick'em" preserved for smoke-pickem contract -->
       <a class="pe-tonight-link" href="#" onclick="event.preventDefault(); openPickemSurface();">Open pick'em</a>
     </div>
-    <!-- Phase 15 / S1 (TRACK-15-07) — "Pick up where you left off" tuple-aware cross-show widget.
-         Sits between couch viz and Flow A entry per UI-SPEC §Surface insertion order.
-         Renderer: renderPickupWidget() in js/app.js (called from renderTonight()).
-         HIDES ENTIRELY when zero tuples (UI-SPEC §Discretion Q7) — renderer sets style.display='none'. -->
+    <!-- Phase 15 / S1 (TRACK-15-07) — "Pick up where you left off" tuple-aware cross-show widget. -->
     <div id="cv15-pickup-container" class="t-section cv15-pickup-container" aria-label="Pick up where you left off"></div>
-    <!-- D-07 (DECI-14-07) — Flow A entry CTA. Sits directly under couch viz so the "claim a seat
-         then pick a movie" gradient feels like a single composition. Hidden until couch ≥1. -->
+    <!-- D-07 (DECI-14-07) — Flow A entry CTA. -->
     <div id="flow-a-entry-container" class="flow-a-entry-container"></div>
     <div class="picker-card" id="picker-card" style="display:none;" onclick="openPickerSheet()">
       <div class="picker-left">
@@ -375,9 +373,6 @@
       </div>
       <div class="picker-avatar" id="picker-avatar"></div>
     </div>
-
-    <!-- Family Watch-Night Planner strip: upcoming planned & recurring nights with 1-tap In/Maybe/Out/Alter -->
-    <div id="family-planner-strip"></div>
 
     <!-- Phase 27: watchparty banner is JS-rendered; renderWatchpartyBanner in js/app.js
          appends ' · {N} guest(s)' to .wp-banner-meta when wp.guestCount > 0, and injects
@@ -513,19 +508,6 @@
       <input type="search" id="search-input" aria-label="Search movies and TV shows" placeholder="Search movies & TV shows..." onkeydown="if(event.key==='Enter')doSearch()">
       <button id="search-btn" onclick="doSearch()">Find</button>
     </div>
-
-    <!-- Sports entry. Single tile for live + upcoming games. mode='game' watchparty unlocks
-         live score strip, score-delta amplified reactions, Wait Up slider, team-flair badges,
-         and sports catchup card. Legacy openSportsPicker tile retired 2026-04-28 (was a
-         Phase-11 compatibility hedge that outlived its window). -->
-    <div class="sports-entry" onclick="openGamePicker()" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openGamePicker();}">
-      <div class="sports-entry-icon">📺</div>
-      <div class="sports-entry-body">
-        <div class="sports-entry-title">Watch a game live</div>
-        <div class="sports-entry-sub">Wait up. We'll hold the moment until it's yours.</div>
-      </div>
-      <div class="sports-entry-chev">›</div>
-    </div>
     <div id="search-results-section" class="add-search-results" style="display:none;" aria-live="polite" aria-atomic="false">
       <div class="matches-header"><div class="matches-title">Search results</div><button class="pill" aria-label="Clear search" onclick="clearSearch()">Clear</button></div>
       <div id="search-results-list"></div>
@@ -573,6 +555,20 @@
 
       <div class="add-manual-footer">
         <button class="pill" onclick="openManualAdd()">Can't find it? Add manually</button>
+      </div>
+
+      <!-- Streamlined Live Sports & Pick'em section tucked cleanly below Movie/TV discovery -->
+      <div class="add-sports-hub">
+        <div class="add-sports-hub-label">LIVE SPORTS &amp; PICK'EM</div>
+        <div class="sports-entry" onclick="openGamePicker()" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openGamePicker();}">
+          <div class="sports-entry-icon">📺</div>
+          <div class="sports-entry-body">
+            <div class="sports-entry-title">Watch a game live</div>
+            <div class="sports-entry-sub">Wait up. We'll hold the moment until it's yours.</div>
+          </div>
+          <div class="sports-entry-chev">›</div>
+        </div>
+        <button type="button" class="add-pickem-btn" onclick="openPickemSurface()">🏆 Open family Pick'em &amp; leaderboard</button>
       </div>
     </div>
   </div>
@@ -884,7 +880,7 @@
         <div class="about-body">
           <p class="about-version" id="about-version-line">—</p>
           <div class="about-link-row">
-            <a class="about-link" id="about-feedback-link" href="mailto:nahderz@gmail.com">Send feedback</a>
+            <a class="about-link" id="about-feedback-link" href="mailto:support@couchtonight.app">Send feedback</a>
             <span class="about-link-sep">·</span>
             <a class="about-link" id="about-changelog-link" href="/changelog">See what's new</a>
           </div>
@@ -1751,7 +1747,7 @@
   </div>
 </div>
 
-<footer class="legal-footer" aria-label="Legal">
+<footer class="legal-footer legal-footer--hidden-in-app" aria-label="Legal">
   <a href="/privacy.html">Privacy</a>
   <span class="sep">·</span>
   <a href="/terms.html">Terms</a>

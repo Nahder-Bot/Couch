@@ -99,6 +99,12 @@ async function run() {
     queueForMom.length === 3 && queueForMom[0].type === 'proposal' && queueForMom[1].type === 'changed' && queueForMom[2].type === 'rsvp-checkin',
     JSON.stringify(queueForMom.map(x => x.type)));
 
+  // 5b. Smart context-aware Tonight priority (A1)
+  ok('shouldWatchNightsLead returns true when night is within 24h or has open proposal',
+    mod.shouldWatchNightsLead([soonWp], [], 'm_u3', 'u3', true, now) === true);
+  ok('shouldWatchNightsLead returns false when next night is 4+ days out with no pending actions',
+    mod.shouldWatchNightsLead([], [fridaySeries], 'm_u1', 'u1', true, now) === false);
+
   // 6. Source sentinels across couch + couch-deploy
   const appHtml = fs.readFileSync(path.join(root, 'app.html'), 'utf8');
   ok('app.html has #notif-bell-btn', appHtml.includes('id="notif-bell-btn"'));
