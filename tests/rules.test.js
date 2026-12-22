@@ -1810,6 +1810,19 @@ async function run() {
       await assertFails(stranger.doc(`users/${UID_MEMBER}/other/x`).get());
       await assertFails(stranger.doc(`users/${UID_MEMBER}/groups/fam1`).get());
     });
+    await it('#acc-13 a removed person keeps nothing: no reads, no child profile edits, no way to re-add themselves', async () => {
+      const gone = testEnv.authenticatedContext('UID_GONE').firestore();
+      const kid = 'families/fam1/members/m_gonekid';
+      await admin((db) => db.doc(kid).set({ id: 'm_gonekid', name: 'Kid', managedBy: 'UID_GONE' }));
+      await admin((db) => db.doc('users/UID_GONE/groups/fam1').set({ familyCode: 'fam1', memberId: 'm_gone' }));
+      await assertSucceeds(gone.doc(kid).update({ name: 'Kiddo' }));
+      await admin((db) => db.doc('users/UID_GONE/groups/fam1').delete()); // what removeMember does
+      await assertFails(gone.doc(kid).update({ name: 'Hacked' }));
+      await assertFails(gone.collection('families/fam1/members').get());
+      await assertFails(gone.doc('users/UID_GONE/groups/fam1').set({ familyCode: 'fam1', memberId: 'm_gone' }));
+      await assertFails(gone.doc('joinAttempts/UID_GONE/removedFrom/fam1').delete());
+      await assertFails(gone.doc('joinAttempts/UID_GONE/removedFrom/fam1').get());
+    });
   });
 
   await testEnv.cleanup();
