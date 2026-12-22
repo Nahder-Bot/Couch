@@ -818,6 +818,11 @@ export function renderFamilyPlannerStrip() {
     </div>`;
 
   if (!schedule.length) {
+    // On a brand-new household with 0 titles, let the Cold-Start Couch Starter own the first fold.
+    if ((state.titles || []).length === 0) {
+      el.innerHTML = '';
+      return;
+    }
     el.innerHTML = `
       <div class="fp-card-shell fp-card-shell--compact">
         <div class="fp-compact-left">

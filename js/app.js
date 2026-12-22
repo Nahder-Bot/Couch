@@ -44,6 +44,8 @@ async function fetchTmdbExtras(mediaType, tmdbId) {
     const dd = await dr.json();
     if (mediaType === 'movie') out.runtime = dd.runtime || null;
     else out.runtime = (dd.episode_run_time && dd.episode_run_time[0]) || null;
+    if (dd.poster_path) out.poster = `https://image.tmdb.org/t/p/w342${dd.poster_path}`;
+    if (dd.backdrop_path) out.backdrop = `https://image.tmdb.org/t/p/w780${dd.backdrop_path}`;
   } catch(e){}
   try {
     const vr = await fetch(`https://api.themoviedb.org/3/${mediaType}/${tmdbId}/videos?api_key=${TMDB_KEY}`);
@@ -3761,9 +3763,21 @@ window.pickMode = function(mode) {
   if (el) el.textContent = labels[mode] || labels.family;
   const sel = document.getElementById('screen-family-sub');
   if (sel) sel.textContent = sub[mode] || sub.family;
-  const ph = {family:'E.G. SAYEGH', crew:'E.G. FILMCLUB', duo:'E.G. US2'};
+  const ph = {family:'E.G. MAPLE4', crew:'E.G. FILMCLUB', duo:'E.G. COZY2'};
   const input = document.getElementById('family-input');
   if (input) input.placeholder = ph[mode] || ph.family;
+};
+
+const _CODE_WORDS = ['MAPLE', 'CEDAR', 'COZY', 'AMBER', 'PINE', 'VELVET', 'SOLAR', 'HEARTH', 'CINEMA', 'WILLOW', 'POPCORN', 'LANTERN'];
+window.generateFamilyCode = function() {
+  const input = document.getElementById('family-input');
+  if (!input) return;
+  const word = _CODE_WORDS[Math.floor(Math.random() * _CODE_WORDS.length)];
+  const num = 10 + Math.floor(Math.random() * 89);
+  input.value = word + num;
+  input.focus();
+  try { haptic('light'); } catch (_) {}
+  try { flashToast(`Code ${input.value} ready — share it with your couch!`, { kind: 'success' }); } catch (_) {}
 };
 
 window.backToModePick = function() {
@@ -3889,13 +3903,18 @@ function showPreAuthScreen(id) {
 }
 
 // ===== Phase 5: Auth-state change handler =====
+let _authStateSeq = 0;
 async function onAuthStateChangedCouch(user) {
+  const mySeq = ++_authStateSeq;
   const wasSignedIn = !!state.auth;
   state.auth = user;
 
   if (!user) {
     // Teardown on sign-out (covers button press AND server-side token revoke)
     try { await Promise.race([unsubscribeFromPush(), new Promise(r => setTimeout(r, 1500))]); } catch(e) {}
+    // If a newer auth event arrived while awaiting push teardown (e.g. user signed in
+    // within 1.5s of page load), abort teardown so we never bounce them back to signin.
+    if (mySeq !== _authStateSeq) return;
     if (state.unsubUserGroups) { try { state.unsubUserGroups(); } catch(e) {} state.unsubUserGroups = null; }
     if (state.unsubSettings) { try { state.unsubSettings(); } catch(e) {} state.unsubSettings = null; }
     if (state.unsubNotifPrefs) { try { state.unsubNotifPrefs(); } catch(e) {} state.unsubNotifPrefs = null; }
@@ -4495,8 +4514,12 @@ async function continueToNameScreen() {
       (!m.temporary || (m.expiresAt && m.expiresAt > now))
     );
     const el = document.getElementById('existing-members-list');
+    const nameNewWrap = document.querySelector('#screen-name .name-new');
+    const nameNewLabel = document.querySelector('#screen-name .name-new-label');
     if (existing.length > 0) {
       document.getElementById('existing-members').style.display = 'block';
+      if (nameNewWrap) nameNewWrap.classList.remove('name-new--solo');
+      if (nameNewLabel) nameNewLabel.textContent = 'Not here yet?';
       el.innerHTML = existing.map(m => {
         const badges = [];
         if (m.managedBy) badges.push('<span class="chip-badge badge-kid">kid</span>');
@@ -4509,6 +4532,8 @@ async function continueToNameScreen() {
       }).join('');
     } else {
       document.getElementById('existing-members').style.display = 'none';
+      if (nameNewWrap) nameNewWrap.classList.add('name-new--solo');
+      if (nameNewLabel) nameNewLabel.textContent = 'What should we call you?';
     }
   } catch(e) { console.error(e); }
 }
@@ -6349,20 +6374,47 @@ function renderTonight() {
   // canonical tab nav. Trakt connect entry: trakt.connect() (window.trakt at line 865).
   if ((state.titles || []).length === 0 && state.familyCode) {
     // Phase 16.4 review fix N-1 — hide the cinematic hero container on brand-new
-    // families so the empty Tonight tab stays clean (no orphan margin above the
-    // queue-empty CTA). The hero re-renders when titles arrive via the renderTonightHero
-    // call below the empty-state guards.
+    // families so the empty Tonight tab stays clean.
     const heroEl0 = document.getElementById('tonight-hero-container');
     if (heroEl0) heroEl0.innerHTML = '';
-    el.innerHTML = `<div class="queue-empty queue-empty--aaa">
-      <div class="queue-empty-badge" aria-hidden="true">🍿</div>
-      <strong>Your couch is fresh</strong>
-      <p class="queue-empty-copy">Nothing in the family queue yet — add a few favorites or browse themed packs to get Tonight rolling.</p>
-      <div class="queue-empty-cta">
-        <button class="tc-primary" type="button" onclick="showScreen('add')">+ Browse &amp; add movies</button>
-        <button class="tc-secondary" type="button" onclick="openPlanNightModal({ recurring: true })">↻ Plan a weekly night</button>
+    const myMember = state.me ? state.members.find(x => x.id === state.me.id) : null;
+    const mySvcs = new Set((myMember && Array.isArray(myMember.services)) ? myMember.services : (state.me && Array.isArray(state.me.services) ? state.me.services : []));
+    const quickBrands = ['Netflix', 'Prime Video', 'Disney+', 'Max', 'Hulu', 'Apple TV+'];
+    const svcChipsHtml = quickBrands.map(b => {
+      const on = mySvcs.has(b);
+      const safeB = escapeHtml(b).replace(/'/g, "\\'");
+      return `<button type="button" class="starter-svc-chip ${on ? 'on' : ''}" aria-pressed="${on ? 'true' : 'false'}" onclick="toggleMyService('${safeB}')">${on ? '✓ ' : ''}${escapeHtml(b)}</button>`;
+    }).join('');
+    const isSolo = (state.members || []).filter(m => !m.archived).length <= 1;
+    const inviteBarHtml = isSolo
+      ? `<div class="starter-invite-bar">
+          <div>
+            <span class="starter-invite-hint">Your household code</span>
+            <span class="starter-invite-code">${escapeHtml(state.familyCode)}</span>
+          </div>
+          <button type="button" class="pill accent" onclick="openInviteShare()">Share code</button>
+        </div>`
+      : '';
+    el.innerHTML = `<div class="starter-card">
+      <div class="starter-eyebrow">30-second setup</div>
+      <h3 class="starter-title">Get tonight rolling</h3>
+      <p class="starter-sub">Tap what you stream on, load a few crowd-pleasers (or search your own), and Tonight picks automatically.</p>
+      <div class="starter-step">
+        <div class="starter-step-label">1. Your streaming services</div>
+        <div class="starter-svc-chips">${svcChipsHtml}</div>
       </div>
-      <button class="link-btn queue-empty-trakt" type="button" onclick="trakt.connect()">Or import history from Trakt &rsaquo;</button>
+      <div class="starter-step">
+        <div class="starter-step-label">2. Add your first movies</div>
+        <div class="starter-actions">
+          <button class="tc-primary" type="button" id="starter-pack-btn" onclick="loadStarterCrowdPleasers()">✨ Load 5 family favorites</button>
+          <button class="tc-secondary" type="button" onclick="showScreen('add')">+ Search or browse movies</button>
+        </div>
+      </div>
+      ${inviteBarHtml}
+      <div class="starter-footer-links">
+        <button class="link-btn" type="button" onclick="openPlanNightModal({ recurring: true })">↻ Plan a weekly night</button>
+        <button class="link-btn queue-empty-trakt" type="button" onclick="trakt.connect()">Import from Trakt &rsaquo;</button>
+      </div>
     </div>`;
     countEl.textContent = '';
     if (actionsEl) actionsEl.innerHTML = '';
@@ -7877,16 +7929,81 @@ async function createTitleWithApprovalCheck(titleId, titleData, opts) {
     finalData.requestedBy = me.id;
     finalData.requestedAt = Date.now();
   }
-  // D-03: append to bottom of state.me's personal queue if caller opts in.
-  // Skipped for bulk imports (Trakt / pack expand / first-run seed) and when state.me
-  // is unset (defensive — pre-claim flows).
+  // D-03: append to bottom of state.me's personal queue AND auto-vote 'yes' for the
+  // adder when caller opts in via addToMyQueue. Anyone actively pulling up a movie
+  // wants to watch it — leaving votes:{} made brand-new households hit "No matches yet"
+  // immediately after adding their first movies.
   if (opts && opts.addToMyQueue && state.me && state.me.id) {
     const myQueueLen = state.titles.filter(x => !x.watched && x.queues && x.queues[state.me.id] != null).length;
     finalData.queues = { ...(finalData.queues || {}), [state.me.id]: myQueueLen + 1 };
+    const existingVotes = finalData.votes && typeof finalData.votes === 'object' ? { ...finalData.votes } : {};
+    if (!existingVotes[state.me.id]) existingVotes[state.me.id] = 'yes';
+    finalData.votes = existingVotes;
   }
   await setDoc(doc(titlesRef(), titleId), { ...finalData, ...writeAttribution() });
   return { ok: true, pending };
 }
+
+// One-tap cold-start crowd-pleasers so a brand-new household goes from empty to a live
+// Tonight Hero Pick in seconds. Uses verified TMDB movie IDs with clean offline fallbacks.
+const STARTER_CROWD_PLEASERS = [
+  { tmdbId: 346648, name: 'Paddington 2', year: '2017', rating: 'PG', runtime: 104, moods: ['cozy', 'funny', 'feelgood'], poster: 'https://image.tmdb.org/t/p/w342/1OJ9vkD5xPt3skC6KguyXAgagRZ.jpg', backdrop: 'https://image.tmdb.org/t/p/w780/6xKCYgH16UuwEGAyroLU6p8HLIn.jpg', overview: 'Paddington works a series of odd jobs to buy the perfect pop-up book for Aunt Lucy\'s 100th birthday, only for the gift to be stolen.' },
+  { tmdbId: 324857, name: 'Spider-Man: Into the Spider-Verse', year: '2018', rating: 'PG', runtime: 117, moods: ['action', 'cozy', 'epic'], poster: 'https://image.tmdb.org/t/p/w342/iiZZdoQBEYBv6id8su7ImL0oCbD.jpg', backdrop: 'https://image.tmdb.org/t/p/w780/qGQf2OHIkoh89K8XeKQzhxczf96.jpg', overview: 'Teen Miles Morales becomes the Spider-Man of his universe and teams up with counterparts from other dimensions.' },
+  { tmdbId: 546554, name: 'Knives Out', year: '2019', rating: 'PG-13', runtime: 131, moods: ['funny', 'mindbender', 'edgeofseat'], poster: 'https://image.tmdb.org/t/p/w342/pThyQovXQrw2m0s9x82twj48Jq4.jpg', backdrop: 'https://image.tmdb.org/t/p/w780/4HWAQu28e2yaWrtupFPGFkdNU7V.jpg', overview: 'When renowned crime novelist Harlan Thrombey is found dead at his estate, Detective Benoit Blanc is mysteriously enlisted to investigate.' },
+  { tmdbId: 9806, name: 'The Incredibles', year: '2004', rating: 'PG', runtime: 115, moods: ['action', 'funny', 'cozy'], poster: 'https://image.tmdb.org/t/p/w342/2LqaLgk4Z226KkgPJuiOQ58wvrm.jpg', backdrop: 'https://image.tmdb.org/t/p/w780/se5Hxz7PArQZOG3Nx2bpfOhLhtV.jpg', overview: 'A family of undercover superheroes, forced to live a quiet suburban life, are called back into action to save the world.' },
+  { tmdbId: 129, name: 'Spirited Away', year: '2001', rating: 'PG', runtime: 125, moods: ['cozy', 'epic'], poster: 'https://image.tmdb.org/t/p/w342/39wmItIWsg5sZMyRUHLkWBcuVCM.jpg', backdrop: 'https://image.tmdb.org/t/p/w780/bSXfU4dwZyBA1vMmXvejdRXBvuF.jpg', overview: 'A young girl wanders into a world ruled by gods, witches, and spirits, and must find the courage to free her parents.' }
+];
+
+window.loadStarterCrowdPleasers = async function() {
+  if (!state.familyCode || !state.me) return;
+  const btn = document.getElementById('starter-pack-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Adding 5 favorites…'; }
+  try { haptic('medium'); } catch (_) {}
+  let added = 0;
+  await Promise.all(STARTER_CROWD_PLEASERS.map(async (seed) => {
+    const id = 'movie_' + seed.tmdbId;
+    if ((state.titles || []).find(t => t.id === id)) return;
+    let extras = {};
+    try { extras = await fetchTmdbExtras('movie', seed.tmdbId); } catch (_) {}
+    const titleDoc = {
+      id,
+      tmdbId: seed.tmdbId,
+      mediaType: 'movie',
+      kind: 'Movie',
+      name: seed.name,
+      year: seed.year,
+      poster: extras.poster || seed.poster,
+      backdrop: extras.backdrop || seed.backdrop,
+      overview: seed.overview,
+      rating: extras.rating || seed.rating,
+      runtime: extras.runtime || seed.runtime,
+      providers: extras.providers || [],
+      rentProviders: extras.rentProviders || [],
+      buyProviders: extras.buyProviders || [],
+      trailerKey: extras.trailerKey || null,
+      providersChecked: true,
+      providersSchemaVersion: 3,
+      moods: seed.moods,
+      votes: {},
+      watched: false
+    };
+    try {
+      await createTitleWithApprovalCheck(id, titleDoc, { addToMyQueue: true });
+      added++;
+    } catch (e) { console.error('[starter-pack] add failed', id, e); }
+  }));
+  // Ensure founder is seated on the couch so Tonight immediately surfaces the Hero Pick
+  try {
+    if (state.me && (!state.couchMemberIds || !state.couchMemberIds.includes(state.me.id))) {
+      await window.toggleCouchMember(state.me.id);
+    }
+  } catch (_) {}
+  if (added > 0) {
+    logActivity('added', { titleName: `${added} starter favorites` });
+    flashToast(`${added} favorites loaded — Tonight is ready!`, { kind: 'success' });
+  }
+  renderAll();
+};
 
 // Approve a pending title: clears approval fields so it behaves like a normal library entry.
 // Only parents can approve; the guard is defensive since the UI already hides the button.
@@ -8125,6 +8242,7 @@ window.addToLibrary = async function(id) {
   const res = await createTitleWithApprovalCheck(r.id, { ...r, ...extras, moods, votes:{}, watched:false }, { addToMyQueue: true });
   logActivity(res.pending ? 'requested' : 'added', { titleName: r.name, titleId: r.id });
   if (res.pending) flashToast(`"${r.name}" sent for a parent to review.`);
+  else flashToast(`Pulled up "${r.name}" — ready on Tonight`, { kind: 'success' });
   renderSearchResults();
 };
 
@@ -8430,7 +8548,11 @@ function renderSwipeCard() {
   updateSwipeProgress();
   if (swipeIndex >= swipeQueue.length) {
     actions.style.display = 'none';
-    stage.innerHTML = `<div class="swipe-empty"><strong>${swipeQueue.length ? 'All caught up.' : 'Nothing to vote on yet'}</strong>${swipeQueue.length ? `You voted on ${swipeQueue.length} ${swipeQueue.length===1?'title':'titles'}. Back to the couch.` : 'Add some titles to get the couch going.'}</div>`;
+    const done = swipeQueue.length > 0;
+    const ctaHtml = done
+      ? `<button type="button" class="swipe-empty-cta" onclick="closeSwipeMode();showScreen('tonight')">Back to Tonight</button>`
+      : `<button type="button" class="swipe-empty-cta" onclick="closeSwipeMode();showScreen('add')">+ Browse &amp; add movies</button>`;
+    stage.innerHTML = `<div class="swipe-empty"><strong>${done ? 'All caught up.' : 'Nothing to vote on yet'}</strong><p>${done ? `You voted on ${swipeQueue.length} ${swipeQueue.length===1?'title':'titles'}. Ready for the couch.` : 'Add some titles to get the couch going.'}</p>${ctaHtml}</div>`;
     return;
   }
   actions.style.display = 'flex';
@@ -17817,9 +17939,19 @@ let onboardSeedItems = [];
 let onboardSelectedSeeds = new Set();
 
 async function maybeStartOnboarding() {
-  // Only show first time ever across the app (not once per group)
+  // Phase 9's #onboarding-overlay (maybeShowFirstRunOnboarding) is now the single
+  // canonical first-run intro. Never fire the legacy #onboard-modal-bg on top of it
+  // or for any user who has already completed onboarding on another device.
+  if (_onboardingShownThisSession) return;
+  const liveMe = state.me ? (state.members || []).find(m => m.id === state.me.id) : null;
+  if ((liveMe && liveMe.seenOnboarding === true) || (state.me && state.me.seenOnboarding === true)) {
+    try { localStorage.setItem('qn_onboarded', '1'); } catch (_) {}
+    return;
+  }
   if (localStorage.getItem('qn_onboarded')) return;
-  // Wait a tick for startSync to fire so we know if the library is empty
+  // Defer cleanly to #onboarding-overlay if present in DOM
+  if (document.getElementById('onboarding-overlay')) return;
+  // Fallback only if #onboarding-overlay does not exist
   setTimeout(() => {
     // If this group has stuff in it already (someone else added things), skip the seed step but still show intro
     onboardStep = 0;
@@ -18519,7 +18651,7 @@ function renderCouchViz() {
   // 14-09 / D-10 — anchor onboarding tooltip on the FIRST out-state pill (was .seat-cell.empty
   // before V5; now anchored to the equivalent V5 affordance). Same maybeShowTooltip key
   // ('couchSeating') so users who already dismissed the 14-04 version don't see it again.
-  const firstOutPill = container.querySelector('.pill.out');
+  const firstOutPill = total > 1 ? container.querySelector('.pill.out') : null;
   if (firstOutPill && typeof maybeShowTooltip === 'function') {
     setTimeout(() => maybeShowTooltip('couchSeating', firstOutPill, 'Tap any pill to mark them in. Long-press to send a push.', { placement: 'above' }), 200);
   }

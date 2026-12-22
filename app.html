@@ -271,7 +271,8 @@
   </div>
   <p class="page-title" id="screen-family-title">Pull up a seat on the couch tonight</p>
   <p class="page-sub" id="screen-family-sub">Enter a shared code. Everyone on the couch uses the same one.</p>
-  <input type="text" class="code-input" id="family-input" placeholder="ENTER CODE" autocapitalize="characters" autocomplete="off" maxlength="20">
+  <input type="text" class="code-input" id="family-input" placeholder="E.G. MAPLE4" autocapitalize="characters" autocomplete="off" maxlength="20">
+  <button type="button" class="code-gen-btn" id="family-code-gen" onclick="generateFamilyCode()">✨ Starting a new couch? Generate a code</button>
   <button onclick="submitFamily()">Continue</button>
   <button class="alt" onclick="backToModePick()">Back</button>
   <div class="small">Codes are case-insensitive. Share yours with the group to let them join.</div>
