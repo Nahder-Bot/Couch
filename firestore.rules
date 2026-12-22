@@ -54,14 +54,21 @@ service cloud.firestore {
     // Proof needed before a client may create its own users/{uid}/groups/{code} entry:
     // it already has an m_<uid> member doc, it owns the family, or the memberId it
     // names is a member doc carrying its uid. Knowing the code is NOT proof.
+    // Someone the owner removed has a removedFrom record (server-only) and can prove nothing
+    // until joinGroup clears it, even in the moment before their member doc is gone.
     function provesMembership(familyCode, data) {
-      return exists(/databases/$(database)/documents/families/$(familyCode)/members/$('m_' + uid()))
-        || isOwner(familyCode)
+      return isOwner(familyCode)
         || (
-          data.get('memberId', null) is string
-          && data.memberId.matches('^m_[A-Za-z0-9_-]+$')
-          && exists(/databases/$(database)/documents/families/$(familyCode)/members/$(data.memberId))
-          && get(/databases/$(database)/documents/families/$(familyCode)/members/$(data.memberId)).data.get('uid', null) == uid()
+          !exists(/databases/$(database)/documents/joinAttempts/$(uid())/removedFrom/$(familyCode))
+          && (
+            exists(/databases/$(database)/documents/families/$(familyCode)/members/$('m_' + uid()))
+            || (
+              data.get('memberId', null) is string
+              && data.memberId.matches('^m_[A-Za-z0-9_-]+$')
+              && exists(/databases/$(database)/documents/families/$(familyCode)/members/$(data.memberId))
+              && get(/databases/$(database)/documents/families/$(familyCode)/members/$(data.memberId)).data.get('uid', null) == uid()
+            )
+          )
         );
     }
 
@@ -563,7 +570,8 @@ service cloud.firestore {
           || isParentOfFamily(familyCode)
           // Branch 4 — Managing a sub-profile, non-privilege fields only
           || (
-            resource.data.managedBy == uid()
+            isMemberOfFamily(familyCode)
+            && resource.data.managedBy == uid()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
               ['name','color','age','avatarUrl','notificationPrefs','lastActiveAt','tracksWith']
             )
@@ -1141,7 +1149,12 @@ service cloud.firestore {
       // CF (admin SDK) bypasses rules for nextFireAt / lastFiredAt advancement.
       allow update: if signedIn()
         && (
-          resource.data.createdByUid == request.auth.uid
+          (
+            // Setting a series up doesn't outlast belonging to the household.
+            resource.data.createdByUid == request.auth.uid
+            && resource.data.familyCode is string
+            && isMemberOfFamily(resource.data.familyCode)
+          )
           || (resource.data.familyCode is string && isParentOfFamily(resource.data.familyCode))
         )
         && request.resource.data.actingUid == request.auth.uid
