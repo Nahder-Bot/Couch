@@ -563,7 +563,8 @@ service cloud.firestore {
           || isParentOfFamily(familyCode)
           // Branch 4 — Managing a sub-profile, non-privilege fields only
           || (
-            resource.data.managedBy == uid()
+            isMemberOfFamily(familyCode)
+            && resource.data.managedBy == uid()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
               ['name','color','age','avatarUrl','notificationPrefs','lastActiveAt','tracksWith']
             )

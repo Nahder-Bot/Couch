@@ -4020,6 +4020,14 @@ async function onAuthStateChangedCouch(user) {
   }
 }
 
+let _leavingFamily = false; // leaving by choice drops the same entry; leaveFamily handles that
+function _closeRemovedFamily() {
+  ['qn_family', 'qn_active_group', 'qn_me'].forEach(k => { try { localStorage.removeItem(k); } catch(_) {} });
+  try { sessionStorage.setItem('qn_removed_notice', '1'); } catch(_) {}
+  _teardownGroupSync();
+  location.reload();
+}
+
 function startUserGroupsSubscription(uid) {
   if (state.unsubUserGroups) { try { state.unsubUserGroups(); } catch(e) {} }
   const groupsCol = collection(db, 'users', uid, 'groups');
@@ -4028,7 +4036,19 @@ function startUserGroupsSubscription(uid) {
   // localStorage-preloaded list), eliminating the post-sign-in flash to mode-pick.
   let firstSnapshotResolver;
   const firstSnapshot = new Promise(resolve => { firstSnapshotResolver = resolve; });
+  let codesOnServer = [];
   state.unsubUserGroups = onSnapshot(groupsCol, (snap) => {
+    // Removed by the owner while the app is open: live listeners keep their last data, so
+    // close the household here instead of leaving it on screen.
+    if (!snap.metadata.fromCache) {
+      const now = snap.docs.map(d => d.id);
+      const open = state.familyCode;
+      if (open && !_leavingFamily && codesOnServer.includes(open) && !now.includes(open)) {
+        _closeRemovedFamily();
+        return;
+      }
+      codesOnServer = now;
+    }
     // Normalize Firestore shape {familyCode, memberId} into the legacy local shape
     // {code, myMemberId, myMemberName} that switchToGroup / renderGroupSwitcher /
     // loadSavedGroups all read. Keep the Firestore-native fields alongside so any
@@ -4116,6 +4136,12 @@ function routeAfterAuth() {
     showPreAuthScreen('screen-mode');
     return;
   }
+  try {
+    if (sessionStorage.getItem('qn_removed_notice')) {
+      sessionStorage.removeItem('qn_removed_notice');
+      flashToast("You're no longer on that couch. Ask the person who started it if that's a mistake.", { kind: 'warn' });
+    }
+  } catch(_) {}
   // If user has existing groups, land on Tonight (of most-recent active group)
   const active = localStorage.getItem('qn_active_group') || localStorage.getItem('qn_family');
   if (active && state.groups && state.groups.find(g => g.familyCode === active || g.code === active)) {
@@ -4497,6 +4523,7 @@ function _joinFailureMessage(e) {
   const reason = e && e.details && e.details.reason;
   if (why === 'password-cancelled') return 'Password required';
   if (reason === 'wrong-password') return 'Wrong password.';
+  if (reason === 'removed') return "You were removed from this couch. Ask the person who started it for a new password.";
   if (reason === 'guest-account') return 'Sign in with your own account to join with a code.';
   if (why === 'resource-exhausted') return 'Too many tries. Wait a while, then try again.';
   return "Couldn't open that couch. Try again?";
@@ -4834,6 +4861,10 @@ window.leaveFamily = async function() {
   if (!window._leaveFamilyConfirmed && !confirm(`Leave this ${label}? You can rejoin with the code.`)) return;
   try { await Promise.race([unsubscribeFromPush(), new Promise(r => setTimeout(r, 1500))]); } catch(e) {}
   // Remove member doc and group index doc; do NOT sign out (D-10 one-uid-many-groups)
+  _leavingFamily = true;
+  // No reload follows, so stop listening here. A listener left running also makes a rejoin
+  // read the old household from memory and skip asking the server.
+  _teardownGroupSync({ keepAccount: true });
   if (state.me && state.familyCode) {
     try { await deleteDoc(doc(membersRef(), state.me.id)); } catch(e) {}
     try { await deleteDoc(doc(db, 'users', state.auth.uid, 'groups', state.familyCode)); } catch(e) {}
@@ -4845,6 +4876,7 @@ window.leaveFamily = async function() {
   state.me = null;
   state.familyCode = null;
   state.group = null;
+  _leavingFamily = false;
   // Stay signed in; route back to group-switcher or create-or-join
   routeAfterAuth();
 };
@@ -5417,6 +5449,11 @@ window.switchToGroup = async function(code) {
   localStorage.setItem('qn_family', g.code);
   localStorage.setItem('qn_active_group', g.code);
   localStorage.setItem('qn_me', JSON.stringify({ id: g.myMemberId, name: g.myMemberName }));
+  _teardownGroupSync();
+  location.reload();
+};
+
+function _teardownGroupSync({ keepAccount = false } = {}) {
   // Full teardown — mirrors the sign-out path in onAuthStateChangedCouch. Without this,
   // the OLD family's onSnapshot callbacks keep firing after location.reload() (Firebase
   // auth persists across reloads, so the full sign-out teardown never runs). Stale
@@ -5424,9 +5461,11 @@ window.switchToGroup = async function(code) {
   // rows, race conditions that look like "had to sign in again."
   // Review fix N-2 — added unsubUserGroups + unsubSettings + unsubNotifPrefs to fully
   // mirror the sign-out path; previously these 3 could fire briefly under slow reload.
-  if (state.unsubUserGroups)   { try { state.unsubUserGroups();   } catch(e) {} state.unsubUserGroups   = null; }
-  if (state.unsubSettings)     { try { state.unsubSettings();     } catch(e) {} state.unsubSettings     = null; }
-  if (state.unsubNotifPrefs)   { try { state.unsubNotifPrefs();   } catch(e) {} state.unsubNotifPrefs   = null; }
+  if (!keepAccount) {
+    if (state.unsubUserGroups) { try { state.unsubUserGroups();   } catch(e) {} state.unsubUserGroups   = null; }
+    if (state.unsubSettings)   { try { state.unsubSettings();     } catch(e) {} state.unsubSettings     = null; }
+    if (state.unsubNotifPrefs) { try { state.unsubNotifPrefs();   } catch(e) {} state.unsubNotifPrefs   = null; }
+  }
   if (state.unsubMembers)      { try { state.unsubMembers();      } catch(e) {} state.unsubMembers      = null; }
   if (state.unsubTitles)       { try { state.unsubTitles();       } catch(e) {} state.unsubTitles       = null; }
   if (state.unsubIntents)      { try { state.unsubIntents();      } catch(e) {} state.unsubIntents      = null; }
@@ -5438,8 +5477,7 @@ window.switchToGroup = async function(code) {
   if (typeof unsubLists === 'function')    { try { unsubLists();    } catch(e) {} unsubLists    = null; }
   if (state.watchpartyTick)    { try { clearInterval(state.watchpartyTick);   } catch(e) {} state.watchpartyTick   = null; }
   if (state._traktHeartbeat)   { try { clearInterval(state._traktHeartbeat);  } catch(e) {} state._traktHeartbeat  = null; }
-  location.reload();
-};
+}
 
 window.openAddGroup = function() {
   closeGroupSwitcher();
@@ -8238,9 +8276,21 @@ window.removeMember = async function(id) {
     flashToast('Need at least one parent in the family', { kind: 'warn' });
     return;
   }
-  if (!confirm('Remove this family member?')) return;
-  try { await deleteDoc(doc(membersRef(), id)); }
-  catch(e) { flashToast('Could not remove. Try again.', { kind: 'warn' }); }
+  const who = (target && target.name) || 'this person';
+  // Not for a sub-profile (no account) or a duplicate name (they stay under the other one).
+  const losesAccess = !!(target && target.uid && !state.members.some(m => m.id !== id && m.uid === target.uid));
+  const warning = losesAccess ? " They'll lose access to this couch, and the code won't let them back in." : '';
+  if (!confirm(`Remove ${who}?${warning}`)) return;
+  try {
+    // On the server, so the name and the access that goes with it are removed together.
+    await httpsCallable(functions, 'removeMember')({ familyCode: state.familyCode, memberId: id });
+    flashToast(losesAccess
+      ? `${who} was removed. To let them back in, set a new password and share it.`
+      : `${who} was removed.`, { kind: 'success' });
+  } catch(e) {
+    const ownerOnly = e && e.details && e.details.reason === 'owner-only';
+    flashToast(ownerOnly ? 'Only the person who started this couch can remove people.' : 'Could not remove. Try again.', { kind: 'warn' });
+  }
 };
 
 window.doSearch = async function() {
