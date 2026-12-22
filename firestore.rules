@@ -31,25 +31,16 @@ service cloud.firestore {
       return request.auth.uid;
     }
 
-    // === SECURITY FIX C-2 (2026-05-28, revised) — close cross-family read ===
-    // Original: returned exists(users/$(uid)/groups/$(familyCode)) — but that
-    // index is SELF-WRITABLE (rule at line ~138) so any signed-in user could
-    // self-attest into any family code and enumerate. Codes are user-chosen
-    // 3+ char uppercase, small enough to brute-force.
+    // === SECURITY FIX C-2 (closed 2026-12-22) — the group index is proof, not a claim ===
+    // Accept EITHER (a) an m_<uid> member doc, OR (b) users/{uid}/groups/{code}.
+    // (b) stays because older families' member doc ids don't follow the m_<uid>
+    // convention, and requiring (a) alone locked those people out (2026-05-28).
     //
-    // First attempt: require members/$('m_' + uid()) to exist. That broke
-    // pre-Phase-5 families whose member doc ids don't follow the m_<uid>
-    // convention (Nahder's iPhone 2026-05-28: "Couldn't load your group").
-    //
-    // Current strategy: accept EITHER (a) m_<uid> member exists (post-Phase-5
-    // families, the strict gate) OR (b) self-attested index + family doc
-    // actually exists. Branch (b) doesn't fully close C-2 — an attacker can
-    // still enumerate codes that have a real family doc — but it requires the
-    // attacker to know the EXACT existing code (not just self-attest into a
-    // made-up one). Combined with the C-1 field allowlist (which prevents
-    // privilege self-elevation even if read access is gained), residual risk
-    // is acceptable for v1 launch. A migration CF will retag legacy member
-    // ids to m_<uid> form post-launch, then branch (b) can be removed.
+    // (b) is safe because a client can no longer CREATE that entry without proof of
+    // membership (see provesMembership + the users/{u}/groups match). Everyone else
+    // gets it from the joinGroup / claimMember / consumeGuestInvite Cloud Functions,
+    // which check the code, password or token first. Entries that already existed
+    // keep working, so nobody is signed out of their household.
     function isMemberOfFamily(familyCode) {
       return signedIn() && (
         exists(/databases/$(database)/documents/families/$(familyCode)/members/$('m_' + uid()))
@@ -58,6 +49,20 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/families/$(familyCode))
         )
       );
+    }
+
+    // Proof needed before a client may create its own users/{uid}/groups/{code} entry:
+    // it already has an m_<uid> member doc, it owns the family, or the memberId it
+    // names is a member doc carrying its uid. Knowing the code is NOT proof.
+    function provesMembership(familyCode, data) {
+      return exists(/databases/$(database)/documents/families/$(familyCode)/members/$('m_' + uid()))
+        || isOwner(familyCode)
+        || (
+          data.get('memberId', null) is string
+          && data.memberId.matches('^m_[A-Za-z0-9_-]+$')
+          && exists(/databases/$(database)/documents/families/$(familyCode)/members/$(data.memberId))
+          && get(/databases/$(database)/documents/families/$(familyCode)/members/$(data.memberId)).data.get('uid', null) == uid()
+        );
     }
 
     // True iff the caller is a parent-flagged member of the family. Used to gate
@@ -156,13 +161,20 @@ service cloud.firestore {
       allow read, write: if signedIn() && u == uid();
     }
 
+    // This entry grants access to the whole family (here, in /watchparties, and in
+    // storage.rules), so creating one needs proof. Refreshing or removing an entry
+    // you already hold is fine.
     match /users/{u}/groups/{familyCode} {
-      allow read, write: if signedIn() && u == uid();
+      allow read, delete: if signedIn() && u == uid();
+      allow create: if signedIn() && u == uid()
+        && provesMembership(familyCode, request.resource.data);
+      allow update: if signedIn() && u == uid();
     }
 
-    // Any other per-user subtree is server-only.
-    match /users/{u}/{path=**} {
-      allow read, write: if signedIn() && u == uid();
+    // Any other per-user subtree is self-only. 'groups' MUST stay excluded: rules are
+    // OR-ed, so matching it here would undo the create check above.
+    match /users/{u}/{sub}/{path=**} {
+      allow read, write: if signedIn() && u == uid() && sub != 'groups';
     }
 
 
@@ -559,6 +571,7 @@ service cloud.firestore {
           // Branch 5 — Grace-window claim of legacy uid-less member doc
           || (
             graceActive()
+            && isMemberOfFamily(familyCode)
             && !('uid' in resource.data)
             && request.resource.data.uid == uid()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'claimedAt'])
