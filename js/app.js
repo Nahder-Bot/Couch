@@ -8107,7 +8107,7 @@ window.removeMember = async function(id) {
   const warning = losesAccess ? " They'll lose access to this couch, and the code won't let them back in." : '';
   if (!confirm(`Remove ${who}?${warning}`)) return;
   try {
-    // On the server, so the name and the access that goes with it are removed together.
+    // On the server: deleting the member doc alone would leave the person's access behind.
     await httpsCallable(functions, 'removeMember')({ familyCode: state.familyCode, memberId: id });
     flashToast(losesAccess
       ? `${who} was removed. To let them back in, set a new password and share it.`
