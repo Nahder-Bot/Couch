@@ -1738,6 +1738,80 @@ async function run() {
     });
   });
 
+  // The users/{uid}/groups/{code} entry opens the whole household, so nobody may write
+  // themselves one just by knowing the code (this is what let people skip the password).
+  await describe('Household access (C-2)', async () => {
+    const as = (id) => testEnv.authenticatedContext(id).firestore();
+    const admin = (fn) => testEnv.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
+    const entry = (code, extra) => ({ familyCode: code, joinedAt: Date.now(), ...extra });
+    await admin(async (db) => {
+      await db.doc('families/fam1').set({ passwordHash: 'x' }, { merge: true });
+      // An older member whose doc id is not m_<uid>, with and without their entry.
+      await db.doc('families/fam1/members/m_171_legacy').set({ uid: 'UID_LEGACY', name: 'Legacy' });
+      await db.doc('families/fam1/members/m_172_unclaimed').set({ name: 'Unclaimed' });
+      await db.doc('users/UID_OLD_ENTRY/groups/fam1').set(entry('fam1', { memberId: 'm_171_other' }));
+    });
+
+    await it('#acc-01 stranger who knows the code writes their own entry -> DENIED', async () => {
+      await assertFails(stranger.doc(`users/${UID_STRANGER}/groups/fam1`).set(entry('fam1')));
+    });
+    await it('#acc-02 same, naming somebody else\'s member doc -> DENIED', async () => {
+      await assertFails(stranger.doc(`users/${UID_STRANGER}/groups/fam1`).set(entry('fam1', { memberId: 'm_UID_OWNER' })));
+      await assertFails(stranger.doc(`users/${UID_STRANGER}/groups/fam1`).set(entry('fam1', { memberId: 'm_172_unclaimed' })));
+    });
+    await it('#acc-03 same, for a household that does not exist yet -> DENIED', async () => {
+      await assertFails(stranger.doc(`users/${UID_STRANGER}/groups/NOTYET`).set(entry('NOTYET')));
+    });
+    await it('#acc-04 stranger still cannot read the family, its members or its titles', async () => {
+      await assertFails(stranger.doc('families/fam1').get());
+      await assertFails(stranger.collection('families/fam1/members').get());
+      await assertFails(stranger.collection('families/fam1/titles').get());
+    });
+    await it('#acc-05 stranger cannot claim an unclaimed member doc during grace -> DENIED', async () => {
+      await assertFails(stranger.doc('families/fam1/members/m_172_unclaimed').update({ uid: UID_STRANGER, claimedAt: Date.now() }));
+    });
+    await it('#acc-06 stranger cannot take over a taken code by creating it again -> DENIED', async () => {
+      await assertFails(stranger.doc('families/fam1').set({ code: 'fam1', mode: 'family', createdAt: Date.now(), ownerUid: UID_STRANGER }));
+    });
+    await it('#acc-07 guess counter is server-only -> DENIED', async () => {
+      await assertFails(stranger.doc(`joinAttempts/${UID_STRANGER}`).get());
+      await assertFails(stranger.doc(`joinAttempts/${UID_STRANGER}`).delete());
+    });
+    await it('#acc-08 someone already in keeps access and can refresh their entry -> ALLOWED', async () => {
+      const old = as('UID_OLD_ENTRY');
+      await assertSucceeds(old.doc('families/fam1').get());
+      await assertSucceeds(old.doc('users/UID_OLD_ENTRY/groups/fam1').set({ lastActiveAt: Date.now() }, { merge: true }));
+      await assertSucceeds(old.collection('users/UID_OLD_ENTRY/groups').get());
+    });
+    await it('#acc-09 older member rebuilds a lost entry from their own member doc -> ALLOWED', async () => {
+      const legacy = as('UID_LEGACY');
+      await assertSucceeds(legacy.doc('users/UID_LEGACY/groups/fam1').set(entry('fam1', { memberId: 'm_171_legacy' })));
+      await assertSucceeds(legacy.doc('families/fam1').get());
+    });
+    await it('#acc-10 new household: create, own entry, first member -> ALLOWED', async () => {
+      const u = as('UID_FOUNDER');
+      await assertSucceeds(u.doc('families/NEWFAM').set({ code: 'NEWFAM', mode: 'family', createdAt: Date.now(), ownerUid: 'UID_FOUNDER' }));
+      await assertSucceeds(u.doc('users/UID_FOUNDER/groups/NEWFAM').set(entry('NEWFAM')));
+      await assertSucceeds(u.collection('families/NEWFAM/members').get());
+      await assertSucceeds(u.doc('families/NEWFAM/members/m_173_founder').set({ id: 'm_173_founder', name: 'F', color: '#fff', uid: 'UID_FOUNDER', isParent: true }));
+    });
+    await it('#acc-11 person let in by joinGroup reads, adds themselves, leaves, and is then out', async () => {
+      const u = as('UID_JOINER');
+      await admin((db) => db.doc('users/UID_JOINER/groups/fam1').set(entry('fam1')));
+      await assertSucceeds(u.collection('families/fam1/members').get());
+      await assertSucceeds(u.doc('families/fam1/members/m_174_joiner').set({ id: 'm_174_joiner', name: 'J', color: '#fff', uid: 'UID_JOINER' }));
+      await assertSucceeds(u.doc('families/fam1/members/m_174_joiner').delete());
+      await assertSucceeds(u.doc('users/UID_JOINER/groups/fam1').delete());
+      await assertFails(u.doc('families/fam1').get());
+      await assertFails(u.doc('users/UID_JOINER/groups/fam1').set(entry('fam1')));
+    });
+    await it('#acc-12 other private per-user data still works, and only for its owner', async () => {
+      await assertSucceeds(member.doc(`users/${UID_MEMBER}/other/x`).set({ a: 1 }));
+      await assertFails(stranger.doc(`users/${UID_MEMBER}/other/x`).get());
+      await assertFails(stranger.doc(`users/${UID_MEMBER}/groups/fam1`).get());
+    });
+  });
+
   await testEnv.cleanup();
 
   console.log(`\n${passed} passing, ${failed} failing`);
