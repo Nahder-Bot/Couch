@@ -1823,6 +1823,32 @@ async function run() {
       await assertFails(gone.doc('joinAttempts/UID_GONE/removedFrom/fam1').delete());
       await assertFails(gone.doc('joinAttempts/UID_GONE/removedFrom/fam1').get());
     });
+    await it('#acc-15 setting up a recurring watch night gives no say in it after removal', async () => {
+      const u = testEnv.authenticatedContext('UID_SER').firestore();
+      await admin((db) => db.doc('users/UID_SER/groups/fam1').set({ familyCode: 'fam1' }));
+      await admin((db) => db.doc('watchpartySeries/s_gone').set({ familyCode: 'fam1', createdByUid: 'UID_SER', memberUids: ['UID_SER', UID_OWNER], titleType: 'untitled', status: 'active' }));
+      const edit = { label: 'x', actingUid: 'UID_SER', memberId: 'm_ser' };
+      await assertSucceeds(u.doc('watchpartySeries/s_gone').update(edit));
+      await admin((db) => db.doc('users/UID_SER/groups/fam1').delete());
+      await admin((db) => db.doc('watchpartySeries/s_gone').update({ memberUids: [UID_OWNER] }));
+      await assertFails(u.doc('watchpartySeries/s_gone').get());
+      await assertFails(u.doc('watchpartySeries/s_gone').update({ ...edit, label: 'y' }));
+      await assertFails(u.doc('watchpartySeries/s_gone').update({ ...edit, memberUids: ['UID_SER'] }));
+    });
+    await it('#acc-14 once removed, a person cannot re-add themselves even while their name is still listed', async () => {
+      const u = testEnv.authenticatedContext('UID_RACE').firestore();
+      const mine = { familyCode: 'fam1', memberId: 'm_race', joinedAt: 9e15 };
+      await admin((db) => db.doc('families/fam1/members/m_race').set({ id: 'm_race', name: 'R', uid: 'UID_RACE' }));
+      await assertSucceeds(u.doc('users/UID_RACE/groups/fam1').set(mine));
+      await admin((db) => db.doc('joinAttempts/UID_RACE/removedFrom/fam1').set({ removedAt: 1 }));
+      await admin((db) => db.doc('users/UID_RACE/groups/fam1').delete());
+      await assertFails(u.doc('users/UID_RACE/groups/fam1').set(mine));
+      await assertFails(u.doc('families/fam1/members/m_race2').set({ id: 'm_race2', name: 'R', color: '#fff', uid: 'UID_RACE' }));
+      // ...but it must not stop them starting their own household under that code later.
+      await admin((db) => db.doc('joinAttempts/UID_RACE/removedFrom/famrace').set({ removedAt: 1 }));
+      await admin((db) => db.doc('families/famrace').set({ code: 'famrace', ownerUid: 'UID_RACE' }));
+      await assertSucceeds(u.doc('users/UID_RACE/groups/famrace').set({ familyCode: 'famrace' }));
+    });
   });
 
   await testEnv.cleanup();
