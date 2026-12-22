@@ -46,6 +46,7 @@ import {
   undoRunoffStep,
   getRemainingCandidates
 } from './runoff.js';
+import { makeHouseholdCode } from './household-code.js';
 async function fetchTmdbExtras(mediaType, tmdbId) {
   const out = { trailerKey: null, rating: null, providers: [], rentProviders: [], buyProviders: [], providersChecked: true, providersSchemaVersion: 3, runtime: null };
   try {
@@ -3777,13 +3778,14 @@ window.pickMode = function(mode) {
   if (input) input.placeholder = ph[mode] || ph.family;
 };
 
-const _CODE_WORDS = ['MAPLE', 'CEDAR', 'COZY', 'AMBER', 'PINE', 'VELVET', 'SOLAR', 'HEARTH', 'CINEMA', 'WILLOW', 'POPCORN', 'LANTERN'];
+// The last code we made here. submitFamily only ever CREATES a household with it, so a
+// clash gets a fresh code instead of joining whoever already has it.
+let _generatedCode = null;
 window.generateFamilyCode = function() {
   const input = document.getElementById('family-input');
   if (!input) return;
-  const word = _CODE_WORDS[Math.floor(Math.random() * _CODE_WORDS.length)];
-  const num = 10 + Math.floor(Math.random() * 89);
-  input.value = word + num;
+  _generatedCode = makeHouseholdCode();
+  input.value = _generatedCode;
   input.focus();
   try { haptic('light'); } catch (_) {}
   try { flashToast(`Code ${input.value} ready — share it with your couch!`, { kind: 'success' }); } catch (_) {}
@@ -4473,6 +4475,23 @@ async function _createHousehold(code, mode) {
   return { mode, name: code, picker: null };
 }
 
+// For a code from the Generate button: create only, never join. Returns the household and
+// the code it really got.
+async function _createWithGeneratedCode(mode) {
+  for (let tries = 0; ; tries++) {
+    const code = _generatedCode;
+    state.familyCode = code;
+    try {
+      const family = await _createHousehold(code, mode);
+      _generatedCode = null; // used: from now on, typing it means joining
+      return { code, family };
+    } catch(e) {
+      if (_callableCode(e) !== 'permission-denied' || tries >= 2) throw e;
+      window.generateFamilyCode(); // taken: show and use a new one
+    }
+  }
+}
+
 function _joinFailureMessage(e) {
   const why = _callableCode(e);
   const reason = e && e.details && e.details.reason;
@@ -4488,7 +4507,7 @@ window.submitFamily = async function() {
   if (_submitFamilyBusy) return;
   if (!state.auth) { flashToast('Please sign in first', { kind: 'warn' }); showPreAuthScreen('signin-screen'); return; }
 
-  const code = normalizeCode(document.getElementById('family-input').value);
+  let code = normalizeCode(document.getElementById('family-input').value);
   if (!code || code.length < 3) { alert('Please enter at least 3 letters or numbers.'); return; }
 
   _submitFamilyBusy = true;
@@ -4498,7 +4517,9 @@ window.submitFamily = async function() {
   try {
     // Readable only by someone who already belongs; anyone else is refused.
     try { const snap = await getDoc(familyDocRef()); if (snap.exists()) family = snap.data(); } catch(e) {}
-    if (!family) {
+    if (!family && code === _generatedCode) {
+      ({ code, family } = await _createWithGeneratedCode(mode));
+    } else if (!family) {
       try {
         family = (await _requestJoin(code)).family;
       } catch(e) {
