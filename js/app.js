@@ -4436,65 +4436,88 @@ window.submitGuestRedeem = async function() {
 };
 
 // ===== Phase 5: Auth-aware submitFamily =====
+// The server decides who may enter an existing household: joinGroup checks the code and
+// password, then writes the users/{uid}/groups/{code} entry that the rules trust.
+// The app can only write that entry itself for a household this person already belongs to.
+function _callableCode(e) { return String((e && e.code) || '').replace(/^functions\//, ''); }
+
+async function _requestJoin(code) {
+  const joinGroupFn = httpsCallable(functions, 'joinGroup');
+  const base = { familyCode: code, accessOnly: true };
+  try {
+    return (await joinGroupFn(base)).data;
+  } catch(e) {
+    if (!(e && e.details && e.details.reason === 'password-required')) throw e;
+  }
+  // window.prompt() returns null instantly inside iOS WKWebView (no UIAlertController
+  // bridge in PWABuilder), so ask in the page instead.
+  const password = (await promptInDom({
+    title: 'Password required',
+    body: 'This group is password-protected. Enter the password to join.',
+    inputType: 'password',
+    inputAutocomplete: 'current-password',
+    inputPlaceholder: 'Password',
+    confirmLabel: 'Join'
+  })) || '';
+  if (!password) throw Object.assign(new Error('no password entered'), { code: 'password-cancelled' });
+  return (await joinGroupFn({ ...base, password })).data;
+}
+
+// Rules reject this write when the code is already taken, so a clash can never drop
+// someone into another household.
+async function _createHousehold(code, mode) {
+  await setDoc(familyDocRef(), { code, mode, createdAt: Date.now(), ownerUid: state.auth.uid });
+  await setDoc(doc(db, 'users', state.auth.uid, 'groups', code), {
+    familyCode: code, name: code, mode, joinedAt: Date.now(), lastActiveAt: Date.now()
+  }, { merge: true });
+  return { mode, name: code, picker: null };
+}
+
+function _joinFailureMessage(e) {
+  const why = _callableCode(e);
+  const reason = e && e.details && e.details.reason;
+  if (why === 'password-cancelled') return 'Password required';
+  if (reason === 'wrong-password') return 'Wrong password.';
+  if (reason === 'guest-account') return 'Sign in with your own account to join with a code.';
+  if (why === 'resource-exhausted') return 'Too many tries. Wait a while, then try again.';
+  return "Couldn't open that couch. Try again?";
+}
+
+let _submitFamilyBusy = false;
 window.submitFamily = async function() {
+  if (_submitFamilyBusy) return;
   if (!state.auth) { flashToast('Please sign in first', { kind: 'warn' }); showPreAuthScreen('signin-screen'); return; }
 
   const code = normalizeCode(document.getElementById('family-input').value);
   if (!code || code.length < 3) { alert('Please enter at least 3 letters or numbers.'); return; }
 
+  _submitFamilyBusy = true;
   state.familyCode = code;
-  let existing = null;
-  try { const snap = await getDoc(familyDocRef()); if (snap.exists()) existing = snap.data(); } catch(e){}
-
-  if (existing && existing.passwordHash) {
-    // Password-protected: route through joinGroup Cloud Function.
-    // window.prompt() returns null instantly inside iOS WKWebView (no
-    // UIAlertController bridge in PWABuilder), so the password-protected
-    // join silently failed in the wrapper. In-DOM modal replaces it
-    // (Tier 3 / WKWebView fallback fix).
-    const password = (await promptInDom({
-      title: 'Password required',
-      body: 'This group is password-protected. Enter the password to join.',
-      inputType: 'password',
-      inputAutocomplete: 'current-password',
-      inputPlaceholder: 'Password',
-      confirmLabel: 'Join'
-    })) || '';
-    if (!password) { flashToast('Password required', { kind: 'warn' }); state.familyCode = null; return; }
-    try {
-      const joinGroupFn = httpsCallable(functions, 'joinGroup');
-      const r = await joinGroupFn({ familyCode: code, password, displayName: state.auth.displayName || state.auth.email || 'Member' });
-      if (!r.data || !r.data.ok) throw new Error('join failed');
-      state.group = { code, mode: existing.mode || 'family', name: existing.name || code, picker: existing.picker || null };
-      localStorage.setItem('qn_family', code);
-      localStorage.setItem('qn_active_group', code);
-      await continueToNameScreen();
-    } catch(e) {
-      console.error('[submit-family][joinGroup-CF]', e);
-      const msg = (e && e.code === 'permission-denied') ? 'Wrong password.' : "Couldn't join. Try again?";
-      flashToast(msg, { kind: 'warn' });
-      state.familyCode = null;
+  const mode = state.pendingMode || 'family';
+  let family = null;
+  try {
+    // Readable only by someone who already belongs; anyone else is refused.
+    try { const snap = await getDoc(familyDocRef()); if (snap.exists()) family = snap.data(); } catch(e) {}
+    if (!family) {
+      try {
+        family = (await _requestJoin(code)).family;
+      } catch(e) {
+        if (_callableCode(e) !== 'not-found') throw e;
+        family = await _createHousehold(code, mode);
+      }
     }
+  } catch(e) {
+    console.warn('[submit-family]', _callableCode(e) || e);
+    flashToast(_joinFailureMessage(e), { kind: 'warn' });
+    state.familyCode = null;
     return;
+  } finally {
+    _submitFamilyBusy = false;
   }
 
-  // Not password-protected: open group (D-11 addendum code-only path for permanent-adult invite).
-  const mode = existing?.mode || state.pendingMode || 'family';
-  const isNew = !existing;
-  const docPayload = isNew
-    ? { code, mode, createdAt: Date.now(), ownerUid: state.auth.uid }
-    : { code, mode };
-  try { await setDoc(familyDocRef(), docPayload, { merge: true }); } catch(e){}
-  state.group = { code, mode, name: existing?.name || code, picker: existing?.picker || null };
+  state.group = { code, mode: family.mode || mode, name: family.name || code, picker: family.picker || null };
   localStorage.setItem('qn_family', code);
   localStorage.setItem('qn_active_group', code);
-  // Write users/{uid}/groups/{code} index doc (CF does this for password joins; we do it here for open joins)
-  try {
-    await setDoc(doc(db, 'users', state.auth.uid, 'groups', code), {
-      familyCode: code, name: existing?.name || code, mode,
-      joinedAt: Date.now(), lastActiveAt: Date.now()
-    }, { merge: true });
-  } catch(e) {}
   await continueToNameScreen();
 };
 
