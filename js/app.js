@@ -37,6 +37,15 @@ import {
   refreshFamilyBellAndPopups,
   expandSeriesOccurrences
 } from './family-planner.js';
+import {
+  buildRunoffPool,
+  dealRunoffHand,
+  createRunoffSession,
+  eliminateRunoffCard,
+  pickRunoffWinnerDirect,
+  undoRunoffStep,
+  getRemainingCandidates
+} from './runoff.js';
 async function fetchTmdbExtras(mediaType, tmdbId) {
   const out = { trailerKey: null, rating: null, providers: [], rentProviders: [], buyProviders: [], providersChecked: true, providersSchemaVersion: 3, runtime: null };
   try {
@@ -6525,7 +6534,7 @@ function renderTonight() {
   // not a dead empty card.
   renderTonightHero(matches[0] || null, couch);
 
-  // Section-level actions: spin + veto-undo note, quietly
+  // Section-level actions: spin + 3-2-1 runoff + veto-undo note, quietly
   const actions = [];
   if (matches.length >= 2) {
     if (isFairnessLocked()) {
@@ -6533,6 +6542,14 @@ function renderTonight() {
     } else {
       actions.push(`<button class="t-spin" onclick="spinPick()">🎲 Spin</button>`);
     }
+  }
+  const _runoffCandidateCount = new Set([
+    ...matches.map(t => t.id),
+    ...considerable.map(t => t.id),
+    ...(state.titles || []).filter(t => passesBaseFilter(t)).map(t => t.id)
+  ]).size;
+  if (_runoffCandidateCount >= 3) {
+    actions.push(`<button type="button" class="t-runoff-btn" onclick="openRunoffPicker()">⚡ 3-2-1 Pick</button>`);
   }
   const mv = myVetoToday();
   if (mv) {
@@ -9858,6 +9875,202 @@ window.spinStartWatchparty = function(titleId) {
 
 window.closeSpinModal = function() {
   document.getElementById('spin-modal-bg').classList.remove('on');
+};
+
+// ===== 3-2-1 Couch Runoff (20-second elimination ritual) =====
+let _runoffPool = [];
+let _runoffSeenIds = new Set();
+let _runoffSession = null;
+
+function _computeRunoffPool() {
+  const couch = (state.couchMemberIds && state.couchMemberIds.length)
+    ? state.couchMemberIds
+    : (state.selectedMembers && state.selectedMembers.length ? state.selectedMembers : (state.me ? [state.me.id] : []));
+  const matches = getCurrentMatches();
+  const matchSet = new Set(matches.map(t => t.id));
+  const isEligible = (t) => {
+    if (!t || t.watched) return false;
+    if (isWatchedByCouch(t, couch)) return false;
+    if (isHiddenByScope(t)) return false;
+    if (t.approvalStatus === 'pending' || t.approvalStatus === 'declined') return false;
+    if (!titleMatchesProviders(t)) return false;
+    if (state.selectedMoods.length && !state.selectedMoods.some(m => (t.moods || []).includes(m))) return false;
+    if (isVetoed(t.id)) return false;
+    const tier = tierFor(t.rating);
+    if (tier) {
+      for (const mid of (state.selectedMembers || couch)) {
+        const m = state.members.find(x => x.id === mid);
+        if (!m) continue;
+        const max = m.maxTier != null ? m.maxTier : ageToMaxTier(m.age);
+        if (tier > max) return false;
+      }
+    }
+    const kidCap = getEffectiveTierCap();
+    if (kidCap !== null && tier !== null && tier > kidCap && !state.kidModeOverrides.has(t.id)) return false;
+    return true;
+  };
+  const considerable = (state.titles || []).filter(t => {
+    if (!isEligible(t) || matchSet.has(t.id)) return false;
+    const votes = t.votes || {};
+    return couch.some(mid => votes[mid] === 'yes');
+  });
+  return buildRunoffPool({ matches, considerable, allTitles: state.titles || [], isEligible });
+}
+
+function renderRunoffModal() {
+  const content = document.getElementById('runoff-modal-content');
+  if (!content || !_runoffSession) return;
+  const closeBtn = `<button type="button" class="modal-x-btn" data-action="close" aria-label="Close" onclick="closeRunoffPicker()"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5l-10 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>`;
+  const couch = state.couchMemberIds && state.couchMemberIds.length ? state.couchMemberIds : (state.selectedMembers || []);
+  const remaining = getRemainingCandidates(_runoffSession);
+  const elimSet = new Set(_runoffSession.eliminatedIds || []);
+
+  if (_runoffSession.winnerId) {
+    const winItem = _runoffSession.hand.find(h => h.title.id === _runoffSession.winnerId);
+    const t = winItem && winItem.title;
+    if (!t) { closeRunoffPicker(); return; }
+    const expl = buildMatchExplanation(t, couch) || (t.providers && t.providers[0] ? `On ${normalizeProviderName(t.providers[0].name)}` : 'Last title standing');
+    const provs = (t.providers || []).slice(0, 4);
+    const provHtml = provs.length
+      ? `<div class="spin-result-providers">${provs.map(p =>
+          p.logo
+            ? `<div class="provider-logo" style="background-image:url('${p.logo}')" title="${escapeHtml(p.name || '')}"></div>`
+            : `<span class="th-provider th-provider-text">${escapeHtml(normalizeProviderName(p.name) || p.name || '')}</span>`
+        ).join('')}</div>`
+      : '';
+    content.innerHTML = `${closeBtn}
+      <div class="runoff-winner">
+        <div class="runoff-winner-badge">Tonight's winner</div>
+        <div class="spin-result-poster" style="background-image:url('${t.poster || ''}')"></div>
+        <div class="spin-result-name">${escapeHtml(t.name)}</div>
+        <div class="spin-result-meta">${escapeHtml(t.year || '')}${t.rating ? ' · ' + escapeHtml(t.rating) : ''}${t.runtime ? ' · ' + t.runtime + 'm' : ''}</div>
+        <div class="spin-explanation">${expl}</div>
+        ${provHtml}
+        <div class="runoff-winner-actions">
+          <button type="button" class="spin-accept" onclick="acceptRunoffWinner('${t.id}')">Watch this tonight</button>
+          <button type="button" class="spin-watchtogether" onclick="runoffStartWatchparty('${t.id}')">🎬 Watch together</button>
+          <button type="button" class="spin-reroll" onclick="dealNextRunoff()">↻ Play again</button>
+          <button type="button" class="spin-cancel" onclick="undoRunoff()">← Undo last pass</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  const remCount = remaining.length;
+  const headline = remCount >= 3
+    ? 'Pass on one to narrow it down'
+    : 'Down to two — cut one or pick now';
+  const stepPills = [3, 2, 1].map(n => `<span class="runoff-step-pill ${remCount === n ? 'on' : ''}">${n === 1 ? '1 winner' : n + ' left'}</span>`).join('');
+
+  const cardsHtml = _runoffSession.hand.map(item => {
+    const t = item.title;
+    const isOut = elimSet.has(t.id);
+    const prov = t.providers && t.providers[0] ? normalizeProviderName(t.providers[0].name) : '';
+    const metaParts = [t.year, t.rating, t.runtime ? t.runtime + 'm' : '', prov].filter(Boolean).map(escapeHtml);
+    const reason = item.tier === 'match'
+      ? 'Everyone on the couch said yes'
+      : item.tier === 'considerable'
+        ? 'On your couch list'
+        : 'From your unwatched queue';
+    const actionsHtml = isOut
+      ? `<span class="runoff-out-badge">Passed</span>`
+      : `<div class="runoff-card-actions">
+          ${remCount === 2 ? `<button type="button" class="runoff-pick-btn" onclick="pickRunoffDirect('${t.id}')">Pick</button>` : ''}
+          <button type="button" class="runoff-pass-btn" onclick="passRunoffCard('${t.id}')">Pass ✕</button>
+        </div>`;
+    return `<div class="runoff-card ${isOut ? 'is-out' : ''}" data-runoff-id="${escapeHtml(t.id)}">
+      <div class="runoff-poster" style="background-image:url('${t.poster || ''}')"></div>
+      <div class="runoff-info">
+        <div class="runoff-name">${escapeHtml(t.name)}</div>
+        <div class="runoff-meta">${metaParts.join(' · ')}</div>
+        <div class="runoff-reason">${escapeHtml(reason)}</div>
+      </div>
+      ${actionsHtml}
+    </div>`;
+  }).join('');
+
+  const canUndo = (_runoffSession.history || []).length > 0;
+  const canRedeal = _runoffPool.length > 3;
+  content.innerHTML = `${closeBtn}
+    <div class="runoff-head">
+      <div class="runoff-eyebrow">3-2-1 Couch Runoff</div>
+      <h3 class="runoff-title">${headline}</h3>
+      <div class="runoff-steps">${stepPills}</div>
+    </div>
+    <div class="runoff-cards">${cardsHtml}</div>
+    <div class="runoff-footer">
+      <button type="button" class="pill" onclick="undoRunoff()" ${canUndo ? '' : 'disabled style="opacity:0.4;pointer-events:none;"'}>← Undo</button>
+      ${canRedeal ? `<button type="button" class="pill" onclick="dealNextRunoff()">↻ Deal 3 new</button>` : `<button type="button" class="pill" onclick="closeRunoffPicker()">Close</button>`}
+    </div>`;
+}
+
+window.openRunoffPicker = function() {
+  _runoffPool = _computeRunoffPool();
+  if (_runoffPool.length < 3) {
+    flashToast('Add at least 3 titles to play 3-2-1 Quick Pick.', { kind: 'info' });
+    return;
+  }
+  _runoffSeenIds = new Set();
+  const dealt = dealRunoffHand(_runoffPool, _runoffSeenIds, 3);
+  _runoffSeenIds = dealt.nextSeenIds;
+  _runoffSession = createRunoffSession(dealt.hand);
+  const bg = document.getElementById('runoff-modal-bg');
+  if (!bg) return;
+  renderRunoffModal();
+  bg.classList.add('on');
+  try { activateFocusTrap(bg); } catch (_) {}
+  try { haptic('light'); } catch (_) {}
+};
+
+window.closeRunoffPicker = function() {
+  const bg = document.getElementById('runoff-modal-bg');
+  if (bg) bg.classList.remove('on');
+  try { deactivateFocusTrap(); } catch (_) {}
+};
+
+window.passRunoffCard = function(titleId) {
+  if (!_runoffSession) return;
+  _runoffSession = eliminateRunoffCard(_runoffSession, titleId);
+  try { haptic(_runoffSession.winnerId ? 'success' : 'light'); } catch (_) {}
+  renderRunoffModal();
+};
+
+window.pickRunoffDirect = function(titleId) {
+  if (!_runoffSession) return;
+  _runoffSession = pickRunoffWinnerDirect(_runoffSession, titleId);
+  try { haptic('success'); } catch (_) {}
+  renderRunoffModal();
+};
+
+window.undoRunoff = function() {
+  if (!_runoffSession) return;
+  _runoffSession = undoRunoffStep(_runoffSession);
+  try { haptic('light'); } catch (_) {}
+  renderRunoffModal();
+};
+
+window.dealNextRunoff = function() {
+  _runoffPool = _computeRunoffPool();
+  if (_runoffPool.length < 2) { closeRunoffPicker(); return; }
+  const dealt = dealRunoffHand(_runoffPool, _runoffSeenIds, Math.min(3, _runoffPool.length));
+  _runoffSeenIds = dealt.nextSeenIds;
+  _runoffSession = createRunoffSession(dealt.hand);
+  try { haptic('light'); } catch (_) {}
+  renderRunoffModal();
+};
+
+window.acceptRunoffWinner = function(id) {
+  closeRunoffPicker();
+  const t = (state.titles || []).find(x => x.id === id);
+  if (t) logActivity('picked', { titleName: t.name, titleId: t.id });
+  openScheduleModal(id);
+};
+
+window.runoffStartWatchparty = function(titleId) {
+  closeRunoffPicker();
+  const existing = wpForTitle(titleId);
+  if (existing) openWatchpartyLive(existing.id);
+  else openWatchpartyStart(titleId);
 };
 
 // === Personal queues ===
@@ -18440,7 +18653,8 @@ function renderTonightHero(topMatch, couch) {
       ${provHtml}
       <div class="th-cta-row">
         <button type="button" class="th-cta-primary" data-act="open">View</button>
-        <button type="button" class="th-cta-secondary" data-act="spin">🎲 Spin again</button>
+        <button type="button" class="th-cta-secondary" data-act="spin">🎲 Spin</button>
+        ${((state.titles || []).filter(x => !x.watched).length >= 3) ? '<button type="button" class="th-cta-secondary" data-act="runoff">⚡ 3-2-1</button>' : ''}
       </div>
     </div>
   </div>`;
@@ -18460,8 +18674,13 @@ function renderTonightHero(topMatch, couch) {
   });
   const primary = heroEl.querySelector('[data-act="open"]');
   const secondary = heroEl.querySelector('[data-act="spin"]');
+  const runoffBtn = heroEl.querySelector('[data-act="runoff"]');
   if (primary) primary.addEventListener('click', openDetail);
   if (secondary) secondary.addEventListener('click', spinAgain);
+  if (runoffBtn) runoffBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (typeof openRunoffPicker === 'function') openRunoffPicker();
+  });
 }
 
 // V5 renderCouchViz — see variant-5-roster-control.html for the design contract.
