@@ -1804,7 +1804,7 @@ input.field-invalid{border-color:var(--bad)}
 .similar-year{font-size:var(--fs-micro);color:var(--ink-dim);margin-top:2px}
 .detail-loading{padding:30px;text-align:center;color:var(--ink-dim);font-size:var(--fs-meta)}
 .poster.tappable{cursor:pointer}
-.spin-modal{text-align:center;padding:32px 20px;overflow:hidden;position:relative}
+.spin-modal{text-align:center;padding:24px 18px calc(20px + env(safe-area-inset-bottom, 0px));overflow-y:auto;overflow-x:hidden;max-height:92dvh;max-width:100%;box-sizing:border-box;position:relative;-webkit-overflow-scrolling:touch}
 .spin-spinner{font-size:64px;display:inline-block;animation:spin var(--t-spin) linear infinite}
 @keyframes spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
 
@@ -1821,8 +1821,8 @@ input.field-invalid{border-color:var(--bad)}
   70%{transform:translateY(-4%);opacity:1}
   100%{transform:translateY(0);opacity:1;box-shadow:0 12px 30px rgba(0,0,0,0.4),0 0 40px rgba(232,160,74,0.25)}}
 
-.spin-result-poster{width:160px;height:240px;border-radius:14px;background-size:cover;
-  background-position:center;background-color:var(--surface-2);margin:8px auto 14px;
+.spin-result-poster{width:136px;height:204px;border-radius:14px;background-size:cover;
+  background-position:center;background-color:var(--surface-2);margin:4px auto 12px;
   box-shadow:0 12px 30px rgba(0,0,0,0.4)}
 .spin-result-name{font-family:'Instrument Serif','Fraunces',serif;font-style:italic;
   font-size:var(--t-h1);font-weight:400;line-height:1.1;letter-spacing:-0.025em;
@@ -1848,7 +1848,7 @@ input.field-invalid{border-color:var(--bad)}
   line-height: 1.4;
 }
 .spin-actions{display:flex;gap:8px;flex-direction:column}
-.spin-actions button{padding:14px;border-radius:12px;font-family:inherit;font-weight:700;font-size:var(--t-body);cursor:pointer;border:none}
+.spin-actions button{padding:12px 14px;border-radius:12px;font-family:inherit;font-weight:700;font-size:var(--t-body);cursor:pointer;border:none;width:100%;box-sizing:border-box}
 .spin-accept{background:var(--good);color:white}
 .spin-reroll{background:var(--surface-2);color:var(--ink)}
 .spin-cancel{background:transparent;color:var(--ink-dim)}
@@ -3941,9 +3941,12 @@ body.picker-ui-hidden #picker-sheet-bg { display: none !important; }
    Full-bleed backdrop, Fraunces title overlay, provider strip + CTA row. Sits between
    the compact roster and the rest of the Tonight tab — the "really hook you in" surface
    per user request. === */
-.tonight-hero-container { margin: var(--s3) auto var(--s4); max-width: 580px; padding: 0 var(--s2); }
+.tonight-hero-container { margin: var(--s3) 0 var(--s4); width: 100%; max-width: 100%; min-width: 0; padding: 0; box-sizing: border-box; }
 .tonight-hero {
   position: relative;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   aspect-ratio: 16 / 10;
   border-radius: var(--r-lg, 12px);
   overflow: hidden;
@@ -3952,7 +3955,7 @@ body.picker-ui-hidden #picker-sheet-bg { display: none !important; }
   isolation: isolate;
   border: 1px solid var(--border);
   transition: transform var(--t-quick), border-color var(--t-quick);
-  min-height: 240px;
+  min-height: 210px;
 }
 .tonight-hero:hover { border-color: var(--border-strong); transform: translateY(-1px); }
 .tonight-hero:active { transform: translateY(0); }
@@ -5385,8 +5388,8 @@ body.picker-ui-hidden #picker-sheet-bg { display: none !important; }
   position: fixed;
   left: 12px;
   right: 12px;
-  /* Sit above the bottom tab bar (~64px) and respect iOS safe-area inset. */
-  bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  /* Sit cleanly above the bottom tab bar and respect iOS safe-area inset. */
+  bottom: calc(82px + env(safe-area-inset-bottom, 0px));
   z-index: 60;
   display: flex;
   align-items: center;
@@ -5404,6 +5407,12 @@ body.picker-ui-hidden #picker-sheet-bg { display: none !important; }
   margin: 0 auto;
   animation: ios-pwa-nudge-rise 0.36s var(--ease-out) both;
 }
+/* Never overlap full-screen Vote Mode or open bottom-sheet modals */
+body:has(.swipe-overlay.on) .ios-pwa-nudge,
+body:has(.modal-bg.on) .ios-pwa-nudge,
+body:has(.onboarding-overlay[style*="flex"]) .ios-pwa-nudge {
+  display: none !important;
+}
 .ios-pwa-nudge-text {
   flex: 1;
   color: var(--ink-warm);
@@ -5420,8 +5429,8 @@ body.picker-ui-hidden #picker-sheet-bg { display: none !important; }
    rather than "close something inside this thing." */
 .ios-pwa-nudge-close {
   position: absolute;
-  top: -12px;
-  right: -12px;
+  top: -10px;
+  right: -6px;
   background: var(--bg-2);
   border: 1px solid var(--border-strong);
   color: var(--ink);
@@ -6533,6 +6542,59 @@ a:focus:not(:focus-visible),
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(245, 237, 224, 0.07);
   border-radius: 18px;
   padding: 16px;
+}
+.fp-card-shell--compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  margin-bottom: var(--s3);
+}
+.fp-compact-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.fp-compact-ico {
+  font-size: 18px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.fp-compact-title {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.2;
+}
+.fp-compact-sub {
+  font-size: 12px;
+  color: var(--ink-dim);
+  margin-top: 2px;
+}
+.fp-compact-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.fp-compact-actions .fp-head-btn {
+  padding: 7px 11px;
+  font-size: 12px;
+  min-height: 36px;
+}
+.tonight-priority-stack {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+.chip-action-row .action-link.action-link--invite {
+  background: rgba(232, 160, 74, 0.14);
+  border-color: rgba(232, 160, 74, 0.36);
+  color: var(--accent);
 }
 .fp-title {
   font-weight: 600;

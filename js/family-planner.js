@@ -819,15 +819,17 @@ export function renderFamilyPlannerStrip() {
 
   if (!schedule.length) {
     el.innerHTML = `
-      <div class="fp-card-shell">
-        ${headerHtml}
-        <div class="fp-empty">
-          <div class="fp-empty-art" aria-hidden="true">🎬</div>
-          <p>No watch nights on the calendar yet. Lock in a weekly Friday Movie Night or plan a one-off screening in seconds.</p>
-          <div class="fp-empty-ctas">
-            <button type="button" class="fp-pill primary" onclick="openPlanNightModal({ recurring: true })">Set up weekly night</button>
-            <button type="button" class="fp-pill" onclick="openPlanNightModal()">Plan one night</button>
+      <div class="fp-card-shell fp-card-shell--compact">
+        <div class="fp-compact-left">
+          <span class="fp-compact-ico" aria-hidden="true">📅</span>
+          <div>
+            <div class="fp-compact-title">Watch nights</div>
+            <div class="fp-compact-sub">Lock in a Friday night or one-off</div>
           </div>
+        </div>
+        <div class="fp-compact-actions">
+          <button type="button" class="fp-head-btn accent" onclick="openPlanNightModal()">+ Plan</button>
+          <button type="button" class="fp-head-btn" onclick="openPlanNightModal({ recurring: true })">↻ Weekly</button>
         </div>
       </div>`;
     return;

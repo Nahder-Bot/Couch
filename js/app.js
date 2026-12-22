@@ -6086,6 +6086,8 @@ function renderAll() {
 }
 
 window.showScreen = function(name, btn) {
+  // Dismiss any floating coach tooltip so it never lingers over another tab's header.
+  try { hideTooltip(); } catch (_) {}
   // Phase 19 / D-04 — kid-mode is Tonight-tab-scoped session state. Reset when
   // navigating away. Direct setter (no UI re-render needed — about to switch tabs).
   if (name !== 'tonight' && state.kidMode) {
@@ -6494,17 +6496,35 @@ function renderTonight() {
     ? `<div class="t-vetoed-divider">Vetoed tonight</div>${vetoedTitles.map(t => card(t)).join('')}`
     : '';
 
-  // Worth considering: soft middle — someone's in, nobody's out
+  // Worth considering: soft middle — distinguish unanimous-couch-with-off-couch-yes
+  // from partial couch voting so copy never misleads the household.
+  const allConsiderableUnanimous = considerable.length > 0 && considerable.every(t => {
+    const votes = t.votes || {};
+    return state.selectedMembers.length > 0 && state.selectedMembers.every(mid => votes[mid] === 'yes');
+  });
+  const anyConsiderableUnanimous = considerable.length > 0 && considerable.some(t => {
+    const votes = t.votes || {};
+    return state.selectedMembers.length > 0 && state.selectedMembers.every(mid => votes[mid] === 'yes');
+  });
+  const considerSubCopy = allConsiderableUnanimous
+    ? "Everyone on the couch wants these — plus someone who's out tonight."
+    : anyConsiderableUnanimous
+      ? "On your list — either someone off the couch wants it too, or not everyone has voted yet."
+      : "At least one of you picked these — others on the couch haven't voted yet.";
   const considerHtml = considerable.length
     ? `<div class="t-section" style="margin-top:var(--s5);">
         <div class="t-section-head">
           <div class="t-section-title">Worth considering</div>
           <div class="t-section-meta">${considerable.length} pending</div>
         </div>
-        <p style="font-size:var(--fs-meta);color:var(--ink-dim);margin:0 0 var(--s3);padding:0 var(--s1);">At least one of you picked these — couch isn't unanimous.</p>
+        <p style="font-size:var(--fs-meta);color:var(--ink-dim);margin:0 0 var(--s3);padding:0 var(--s1);">${considerSubCopy}</p>
         ${considerable.map(t => card(t, { considerableVariant: true })).join('')}
       </div>`
     : '';
+
+  // Avoid repeating the exact same titles in "Up next" right below Tonight's picks.
+  const shownTonightIds = new Set([...matches, ...considerable].map(t => t.id));
+  renderNext3(shownTonightIds);
 
   if (matches.length === 0 && !vetoedTitles.length && considerable.length === 0) {
     el.innerHTML = `<div class="empty"><strong>No matches yet</strong>Add titles and vote so we have something to watch.</div>`;
@@ -9981,11 +10001,14 @@ function resolveT3Visibility() {
   return true;
 }
 
-function renderNext3() {
+function renderNext3(excludeIds) {
   const section = document.getElementById('next3-section');
   const list = document.getElementById('next3-list');
   if (!section || !list) return;
-  const next3 = getGroupNext3();
+  const rawNext3 = getGroupNext3();
+  const next3 = excludeIds && excludeIds.size
+    ? rawNext3.filter(item => item && item.title && !excludeIds.has(item.title.id))
+    : rawNext3;
   if (!next3.length) { section.style.display = 'none'; return; }
   section.style.display = 'block';
   list.innerHTML = next3.map((item, i) => {
@@ -18333,7 +18356,8 @@ function renderCouchViz() {
 
   // Sub-line copy (dynamic per V5 spec)
   let subText;
-  if (numIn === 0) subText = "Tap who's watching";
+  if (total <= 1) subText = "Just you so far — invite your household";
+  else if (numIn === 0) subText = "Tap who's watching";
   else if (numIn === 1 && meIsIn) subText = "It's just you so far — tap others in";
   else if (numIn === total && total > 0) subText = "Whole couch is in";
   else subText = `${numIn} ${numIn === 1 ? 'is' : 'are'} watching`;
@@ -18382,10 +18406,11 @@ function renderCouchViz() {
       </div>`);
     });
     html.push(`</div>`);
-    // Single context-aware action — "Mark everyone in" when no one is in, "Clear couch"
-    // when someone is in. No "Send pushes" link by default (long-press on out-chip
-    // already does this — surfacing as a button doubles up the affordance).
-    if (numIn < total) {
+    // Single context-aware action — invite when solo, "Mark everyone in" when not all in,
+    // "Clear couch" when everyone is in.
+    if (total <= 1) {
+      html.push(`<div class="chip-action-row"><button type="button" class="action-link action-link--invite" onclick="openInviteShare()">+ Invite household</button></div>`);
+    } else if (numIn < total) {
       html.push(`<div class="chip-action-row"><button type="button" class="action-link" data-act="mark-all">Mark everyone in</button></div>`);
     } else if (numIn > 0) {
       html.push(`<div class="chip-action-row"><button type="button" class="action-link" data-act="clear-all">Clear couch</button></div>`);
