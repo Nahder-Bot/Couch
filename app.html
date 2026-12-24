@@ -271,7 +271,8 @@
   </div>
   <p class="page-title" id="screen-family-title">Pull up a seat on the couch tonight</p>
   <p class="page-sub" id="screen-family-sub">Enter a shared code. Everyone on the couch uses the same one.</p>
-  <input type="text" class="code-input" id="family-input" placeholder="ENTER CODE" autocapitalize="characters" autocomplete="off" maxlength="20">
+  <input type="text" class="code-input" id="family-input" placeholder="E.G. MAPLE4" autocapitalize="characters" autocomplete="off" maxlength="20">
+  <button type="button" class="code-gen-btn" id="family-code-gen" onclick="generateFamilyCode()">✨ Starting a new couch? Generate a code</button>
   <button onclick="submitFamily()">Continue</button>
   <button class="alt" onclick="backToModePick()">Back</button>
   <div class="small">Codes are case-insensitive. Share yours with the group to let them join.</div>
@@ -1161,6 +1162,11 @@
 
   <div class="modal-bg" id="spin-modal-bg" role="dialog" aria-modal="true" aria-label="Spin to pick">
     <div class="modal spin-modal" id="spin-modal-content"></div>
+  </div>
+
+  <!-- 3-2-1 Couch Runoff: 20-second elimination ritual from Tonight -->
+  <div class="modal-bg" id="runoff-modal-bg" role="dialog" aria-modal="true" aria-label="3-2-1 Quick Pick" onclick="if(event.target.id==='runoff-modal-bg')closeRunoffPicker()">
+    <div class="modal runoff-modal" id="runoff-modal-content"></div>
   </div>
 
   <div class="modal-bg" id="profile-modal-bg" role="dialog" aria-modal="true" aria-label="Member profile">

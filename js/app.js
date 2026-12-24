@@ -37,6 +37,16 @@ import {
   refreshFamilyBellAndPopups,
   expandSeriesOccurrences
 } from './family-planner.js';
+import {
+  buildRunoffPool,
+  dealRunoffHand,
+  createRunoffSession,
+  eliminateRunoffCard,
+  pickRunoffWinnerDirect,
+  undoRunoffStep,
+  getRemainingCandidates
+} from './runoff.js';
+import { makeHouseholdCode } from './household-code.js';
 async function fetchTmdbExtras(mediaType, tmdbId) {
   const out = { trailerKey: null, rating: null, providers: [], rentProviders: [], buyProviders: [], providersChecked: true, providersSchemaVersion: 3, runtime: null };
   try {
@@ -44,6 +54,8 @@ async function fetchTmdbExtras(mediaType, tmdbId) {
     const dd = await dr.json();
     if (mediaType === 'movie') out.runtime = dd.runtime || null;
     else out.runtime = (dd.episode_run_time && dd.episode_run_time[0]) || null;
+    if (dd.poster_path) out.poster = `https://image.tmdb.org/t/p/w342${dd.poster_path}`;
+    if (dd.backdrop_path) out.backdrop = `https://image.tmdb.org/t/p/w780${dd.backdrop_path}`;
   } catch(e){}
   try {
     const vr = await fetch(`https://api.themoviedb.org/3/${mediaType}/${tmdbId}/videos?api_key=${TMDB_KEY}`);
@@ -305,10 +317,10 @@ function buildMatchExplanation(t, couchMemberIds, opts) {
       if (brand && couchServices.has(brand)) { matchedBrand = brand; break; }
     }
     if (matchedBrand) {
-      phrases.push('Available on ' + matchedBrand);
+      phrases.push('Available on ' + escapeHtml(matchedBrand));
     } else {
       const firstBrand = normalizeProviderName(providers[0] && providers[0].name);
-      if (firstBrand) phrases.push('Streaming on ' + firstBrand);
+      if (firstBrand) phrases.push('Streaming on ' + escapeHtml(firstBrand));
     }
   }
 
@@ -3761,9 +3773,22 @@ window.pickMode = function(mode) {
   if (el) el.textContent = labels[mode] || labels.family;
   const sel = document.getElementById('screen-family-sub');
   if (sel) sel.textContent = sub[mode] || sub.family;
-  const ph = {family:'E.G. SAYEGH', crew:'E.G. FILMCLUB', duo:'E.G. US2'};
+  const ph = {family:'E.G. MAPLE4', crew:'E.G. FILMCLUB', duo:'E.G. COZY2'};
   const input = document.getElementById('family-input');
   if (input) input.placeholder = ph[mode] || ph.family;
+};
+
+// The last code we made here. submitFamily only ever CREATES a household with it, so a
+// clash gets a fresh code instead of joining whoever already has it.
+let _generatedCode = null;
+window.generateFamilyCode = function() {
+  const input = document.getElementById('family-input');
+  if (!input) return;
+  _generatedCode = makeHouseholdCode();
+  input.value = _generatedCode;
+  input.focus();
+  try { haptic('light'); } catch (_) {}
+  try { flashToast(`Code ${input.value} ready — share it with your couch!`, { kind: 'success' }); } catch (_) {}
 };
 
 window.backToModePick = function() {
@@ -3889,13 +3914,18 @@ function showPreAuthScreen(id) {
 }
 
 // ===== Phase 5: Auth-state change handler =====
+let _authStateSeq = 0;
 async function onAuthStateChangedCouch(user) {
+  const mySeq = ++_authStateSeq;
   const wasSignedIn = !!state.auth;
   state.auth = user;
 
   if (!user) {
     // Teardown on sign-out (covers button press AND server-side token revoke)
     try { await Promise.race([unsubscribeFromPush(), new Promise(r => setTimeout(r, 1500))]); } catch(e) {}
+    // If a newer auth event arrived while awaiting push teardown (e.g. user signed in
+    // within 1.5s of page load), abort teardown so we never bounce them back to signin.
+    if (mySeq !== _authStateSeq) return;
     if (state.unsubUserGroups) { try { state.unsubUserGroups(); } catch(e) {} state.unsubUserGroups = null; }
     if (state.unsubSettings) { try { state.unsubSettings(); } catch(e) {} state.unsubSettings = null; }
     if (state.unsubNotifPrefs) { try { state.unsubNotifPrefs(); } catch(e) {} state.unsubNotifPrefs = null; }
@@ -4471,6 +4501,23 @@ async function _createHousehold(code, mode) {
   return { mode, name: code, picker: null };
 }
 
+// For a code from the Generate button: create only, never join. Returns the household and
+// the code it really got.
+async function _createWithGeneratedCode(mode) {
+  for (let tries = 0; ; tries++) {
+    const code = _generatedCode;
+    state.familyCode = code;
+    try {
+      const family = await _createHousehold(code, mode);
+      _generatedCode = null; // used: from now on, typing it means joining
+      return { code, family };
+    } catch(e) {
+      if (_callableCode(e) !== 'permission-denied' || tries >= 2) throw e;
+      window.generateFamilyCode(); // taken: show and use a new one
+    }
+  }
+}
+
 function _joinFailureMessage(e) {
   const why = _callableCode(e);
   const reason = e && e.details && e.details.reason;
@@ -4487,7 +4534,7 @@ window.submitFamily = async function() {
   if (_submitFamilyBusy) return;
   if (!state.auth) { flashToast('Please sign in first', { kind: 'warn' }); showPreAuthScreen('signin-screen'); return; }
 
-  const code = normalizeCode(document.getElementById('family-input').value);
+  let code = normalizeCode(document.getElementById('family-input').value);
   if (!code || code.length < 3) { alert('Please enter at least 3 letters or numbers.'); return; }
 
   _submitFamilyBusy = true;
@@ -4497,7 +4544,9 @@ window.submitFamily = async function() {
   try {
     // Readable only by someone who already belongs; anyone else is refused.
     try { const snap = await getDoc(familyDocRef()); if (snap.exists()) family = snap.data(); } catch(e) {}
-    if (!family) {
+    if (!family && code === _generatedCode) {
+      ({ code, family } = await _createWithGeneratedCode(mode));
+    } else if (!family) {
       try {
         family = (await _requestJoin(code)).family;
       } catch(e) {
@@ -4545,8 +4594,12 @@ async function continueToNameScreen() {
       (!m.temporary || (m.expiresAt && m.expiresAt > now))
     );
     const el = document.getElementById('existing-members-list');
+    const nameNewWrap = document.querySelector('#screen-name .name-new');
+    const nameNewLabel = document.querySelector('#screen-name .name-new-label');
     if (existing.length > 0) {
       document.getElementById('existing-members').style.display = 'block';
+      if (nameNewWrap) nameNewWrap.classList.remove('name-new--solo');
+      if (nameNewLabel) nameNewLabel.textContent = 'Not here yet?';
       el.innerHTML = existing.map(m => {
         const badges = [];
         if (m.managedBy) badges.push('<span class="chip-badge badge-kid">kid</span>');
@@ -4559,6 +4612,8 @@ async function continueToNameScreen() {
       }).join('');
     } else {
       document.getElementById('existing-members').style.display = 'none';
+      if (nameNewWrap) nameNewWrap.classList.add('name-new--solo');
+      if (nameNewLabel) nameNewLabel.textContent = 'What should we call you?';
     }
   } catch(e) { console.error(e); }
 }
@@ -6147,6 +6202,8 @@ function renderAll() {
 }
 
 window.showScreen = function(name, btn) {
+  // Dismiss any floating coach tooltip so it never lingers over another tab's header.
+  try { hideTooltip(); } catch (_) {}
   // Phase 19 / D-04 — kid-mode is Tonight-tab-scoped session state. Reset when
   // navigating away. Direct setter (no UI re-render needed — about to switch tabs).
   if (name !== 'tonight' && state.kidMode) {
@@ -6408,20 +6465,47 @@ function renderTonight() {
   // canonical tab nav. Trakt connect entry: trakt.connect() (window.trakt at line 865).
   if ((state.titles || []).length === 0 && state.familyCode) {
     // Phase 16.4 review fix N-1 — hide the cinematic hero container on brand-new
-    // families so the empty Tonight tab stays clean (no orphan margin above the
-    // queue-empty CTA). The hero re-renders when titles arrive via the renderTonightHero
-    // call below the empty-state guards.
+    // families so the empty Tonight tab stays clean.
     const heroEl0 = document.getElementById('tonight-hero-container');
     if (heroEl0) heroEl0.innerHTML = '';
-    el.innerHTML = `<div class="queue-empty queue-empty--aaa">
-      <div class="queue-empty-badge" aria-hidden="true">🍿</div>
-      <strong>Your couch is fresh</strong>
-      <p class="queue-empty-copy">Nothing in the family queue yet — add a few favorites or browse themed packs to get Tonight rolling.</p>
-      <div class="queue-empty-cta">
-        <button class="tc-primary" type="button" onclick="showScreen('add')">+ Browse &amp; add movies</button>
-        <button class="tc-secondary" type="button" onclick="openPlanNightModal({ recurring: true })">↻ Plan a weekly night</button>
+    const myMember = state.me ? state.members.find(x => x.id === state.me.id) : null;
+    const mySvcs = new Set((myMember && Array.isArray(myMember.services)) ? myMember.services : (state.me && Array.isArray(state.me.services) ? state.me.services : []));
+    const quickBrands = ['Netflix', 'Prime Video', 'Disney+', 'Max', 'Hulu', 'Apple TV+'];
+    const svcChipsHtml = quickBrands.map(b => {
+      const on = mySvcs.has(b);
+      const safeB = escapeHtml(b).replace(/'/g, "\\'");
+      return `<button type="button" class="starter-svc-chip ${on ? 'on' : ''}" aria-pressed="${on ? 'true' : 'false'}" onclick="toggleMyService('${safeB}')">${on ? '✓ ' : ''}${escapeHtml(b)}</button>`;
+    }).join('');
+    const isSolo = (state.members || []).filter(m => !m.archived).length <= 1;
+    const inviteBarHtml = isSolo
+      ? `<div class="starter-invite-bar">
+          <div>
+            <span class="starter-invite-hint">Your household code</span>
+            <span class="starter-invite-code">${escapeHtml(state.familyCode)}</span>
+          </div>
+          <button type="button" class="pill accent" onclick="openInviteShare()">Share code</button>
+        </div>`
+      : '';
+    el.innerHTML = `<div class="starter-card">
+      <div class="starter-eyebrow">30-second setup</div>
+      <h3 class="starter-title">Get tonight rolling</h3>
+      <p class="starter-sub">Tap what you stream on, load a few crowd-pleasers (or search your own), and Tonight picks automatically.</p>
+      <div class="starter-step">
+        <div class="starter-step-label">1. Your streaming services</div>
+        <div class="starter-svc-chips">${svcChipsHtml}</div>
       </div>
-      <button class="link-btn queue-empty-trakt" type="button" onclick="trakt.connect()">Or import history from Trakt &rsaquo;</button>
+      <div class="starter-step">
+        <div class="starter-step-label">2. Add your first movies</div>
+        <div class="starter-actions">
+          <button class="tc-primary" type="button" id="starter-pack-btn" onclick="loadStarterCrowdPleasers()">✨ Load 5 family favorites</button>
+          <button class="tc-secondary" type="button" onclick="showScreen('add')">+ Search or browse movies</button>
+        </div>
+      </div>
+      ${inviteBarHtml}
+      <div class="starter-footer-links">
+        <button class="link-btn" type="button" onclick="openPlanNightModal({ recurring: true })">↻ Plan a weekly night</button>
+        <button class="link-btn queue-empty-trakt" type="button" onclick="trakt.connect()">Import from Trakt &rsaquo;</button>
+      </div>
     </div>`;
     countEl.textContent = '';
     if (actionsEl) actionsEl.innerHTML = '';
@@ -6532,7 +6616,7 @@ function renderTonight() {
   // not a dead empty card.
   renderTonightHero(matches[0] || null, couch);
 
-  // Section-level actions: spin + veto-undo note, quietly
+  // Section-level actions: spin + 3-2-1 runoff + veto-undo note, quietly
   const actions = [];
   if (matches.length >= 2) {
     if (isFairnessLocked()) {
@@ -6540,6 +6624,14 @@ function renderTonight() {
     } else {
       actions.push(`<button class="t-spin" onclick="spinPick()">🎲 Spin</button>`);
     }
+  }
+  const _runoffCandidateCount = new Set([
+    ...matches.map(t => t.id),
+    ...considerable.map(t => t.id),
+    ...(state.titles || []).filter(t => passesBaseFilter(t)).map(t => t.id)
+  ]).size;
+  if (_runoffCandidateCount >= 3) {
+    actions.push(`<button type="button" class="t-runoff-btn" onclick="openRunoffPicker()">⚡ 3-2-1 Pick</button>`);
   }
   const mv = myVetoToday();
   if (mv) {
@@ -6555,17 +6647,35 @@ function renderTonight() {
     ? `<div class="t-vetoed-divider">Vetoed tonight</div>${vetoedTitles.map(t => card(t)).join('')}`
     : '';
 
-  // Worth considering: soft middle — someone's in, nobody's out
+  // Worth considering: soft middle — distinguish unanimous-couch-with-off-couch-yes
+  // from partial couch voting so copy never misleads the household.
+  const allConsiderableUnanimous = considerable.length > 0 && considerable.every(t => {
+    const votes = t.votes || {};
+    return state.selectedMembers.length > 0 && state.selectedMembers.every(mid => votes[mid] === 'yes');
+  });
+  const anyConsiderableUnanimous = considerable.length > 0 && considerable.some(t => {
+    const votes = t.votes || {};
+    return state.selectedMembers.length > 0 && state.selectedMembers.every(mid => votes[mid] === 'yes');
+  });
+  const considerSubCopy = allConsiderableUnanimous
+    ? "Everyone on the couch wants these — plus someone who's out tonight."
+    : anyConsiderableUnanimous
+      ? "On your list — either someone off the couch wants it too, or not everyone has voted yet."
+      : "At least one of you picked these — others on the couch haven't voted yet.";
   const considerHtml = considerable.length
     ? `<div class="t-section" style="margin-top:var(--s5);">
         <div class="t-section-head">
           <div class="t-section-title">Worth considering</div>
           <div class="t-section-meta">${considerable.length} pending</div>
         </div>
-        <p style="font-size:var(--fs-meta);color:var(--ink-dim);margin:0 0 var(--s3);padding:0 var(--s1);">At least one of you picked these — couch isn't unanimous.</p>
+        <p style="font-size:var(--fs-meta);color:var(--ink-dim);margin:0 0 var(--s3);padding:0 var(--s1);">${considerSubCopy}</p>
         ${considerable.map(t => card(t, { considerableVariant: true })).join('')}
       </div>`
     : '';
+
+  // Avoid repeating the exact same titles in "Up next" right below Tonight's picks.
+  const shownTonightIds = new Set([...matches, ...considerable].map(t => t.id));
+  renderNext3(shownTonightIds);
 
   if (matches.length === 0 && !vetoedTitles.length && considerable.length === 0) {
     el.innerHTML = `<div class="empty"><strong>No matches yet</strong>Add titles and vote so we have something to watch.</div>`;
@@ -7918,16 +8028,81 @@ async function createTitleWithApprovalCheck(titleId, titleData, opts) {
     finalData.requestedBy = me.id;
     finalData.requestedAt = Date.now();
   }
-  // D-03: append to bottom of state.me's personal queue if caller opts in.
-  // Skipped for bulk imports (Trakt / pack expand / first-run seed) and when state.me
-  // is unset (defensive — pre-claim flows).
+  // D-03: append to bottom of state.me's personal queue AND auto-vote 'yes' for the
+  // adder when caller opts in via addToMyQueue. Anyone actively pulling up a movie
+  // wants to watch it — leaving votes:{} made brand-new households hit "No matches yet"
+  // immediately after adding their first movies.
   if (opts && opts.addToMyQueue && state.me && state.me.id) {
     const myQueueLen = state.titles.filter(x => !x.watched && x.queues && x.queues[state.me.id] != null).length;
     finalData.queues = { ...(finalData.queues || {}), [state.me.id]: myQueueLen + 1 };
+    const existingVotes = finalData.votes && typeof finalData.votes === 'object' ? { ...finalData.votes } : {};
+    if (!existingVotes[state.me.id]) existingVotes[state.me.id] = 'yes';
+    finalData.votes = existingVotes;
   }
   await setDoc(doc(titlesRef(), titleId), { ...finalData, ...writeAttribution() });
   return { ok: true, pending };
 }
+
+// One-tap cold-start crowd-pleasers so a brand-new household goes from empty to a live
+// Tonight Hero Pick in seconds. Uses verified TMDB movie IDs with clean offline fallbacks.
+const STARTER_CROWD_PLEASERS = [
+  { tmdbId: 346648, name: 'Paddington 2', year: '2017', rating: 'PG', runtime: 104, moods: ['cozy', 'funny', 'feelgood'], poster: 'https://image.tmdb.org/t/p/w342/1OJ9vkD5xPt3skC6KguyXAgagRZ.jpg', backdrop: 'https://image.tmdb.org/t/p/w780/6xKCYgH16UuwEGAyroLU6p8HLIn.jpg', overview: 'Paddington works a series of odd jobs to buy the perfect pop-up book for Aunt Lucy\'s 100th birthday, only for the gift to be stolen.' },
+  { tmdbId: 324857, name: 'Spider-Man: Into the Spider-Verse', year: '2018', rating: 'PG', runtime: 117, moods: ['action', 'cozy', 'epic'], poster: 'https://image.tmdb.org/t/p/w342/iiZZdoQBEYBv6id8su7ImL0oCbD.jpg', backdrop: 'https://image.tmdb.org/t/p/w780/qGQf2OHIkoh89K8XeKQzhxczf96.jpg', overview: 'Teen Miles Morales becomes the Spider-Man of his universe and teams up with counterparts from other dimensions.' },
+  { tmdbId: 546554, name: 'Knives Out', year: '2019', rating: 'PG-13', runtime: 131, moods: ['funny', 'mindbender', 'edgeofseat'], poster: 'https://image.tmdb.org/t/p/w342/pThyQovXQrw2m0s9x82twj48Jq4.jpg', backdrop: 'https://image.tmdb.org/t/p/w780/4HWAQu28e2yaWrtupFPGFkdNU7V.jpg', overview: 'When renowned crime novelist Harlan Thrombey is found dead at his estate, Detective Benoit Blanc is mysteriously enlisted to investigate.' },
+  { tmdbId: 9806, name: 'The Incredibles', year: '2004', rating: 'PG', runtime: 115, moods: ['action', 'funny', 'cozy'], poster: 'https://image.tmdb.org/t/p/w342/2LqaLgk4Z226KkgPJuiOQ58wvrm.jpg', backdrop: 'https://image.tmdb.org/t/p/w780/se5Hxz7PArQZOG3Nx2bpfOhLhtV.jpg', overview: 'A family of undercover superheroes, forced to live a quiet suburban life, are called back into action to save the world.' },
+  { tmdbId: 129, name: 'Spirited Away', year: '2001', rating: 'PG', runtime: 125, moods: ['cozy', 'epic'], poster: 'https://image.tmdb.org/t/p/w342/39wmItIWsg5sZMyRUHLkWBcuVCM.jpg', backdrop: 'https://image.tmdb.org/t/p/w780/bSXfU4dwZyBA1vMmXvejdRXBvuF.jpg', overview: 'A young girl wanders into a world ruled by gods, witches, and spirits, and must find the courage to free her parents.' }
+];
+
+window.loadStarterCrowdPleasers = async function() {
+  if (!state.familyCode || !state.me) return;
+  const btn = document.getElementById('starter-pack-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Adding 5 favorites…'; }
+  try { haptic('medium'); } catch (_) {}
+  let added = 0;
+  await Promise.all(STARTER_CROWD_PLEASERS.map(async (seed) => {
+    const id = 'movie_' + seed.tmdbId;
+    if ((state.titles || []).find(t => t.id === id)) return;
+    let extras = {};
+    try { extras = await fetchTmdbExtras('movie', seed.tmdbId); } catch (_) {}
+    const titleDoc = {
+      id,
+      tmdbId: seed.tmdbId,
+      mediaType: 'movie',
+      kind: 'Movie',
+      name: seed.name,
+      year: seed.year,
+      poster: extras.poster || seed.poster,
+      backdrop: extras.backdrop || seed.backdrop,
+      overview: seed.overview,
+      rating: extras.rating || seed.rating,
+      runtime: extras.runtime || seed.runtime,
+      providers: extras.providers || [],
+      rentProviders: extras.rentProviders || [],
+      buyProviders: extras.buyProviders || [],
+      trailerKey: extras.trailerKey || null,
+      providersChecked: true,
+      providersSchemaVersion: 3,
+      moods: seed.moods,
+      votes: {},
+      watched: false
+    };
+    try {
+      await createTitleWithApprovalCheck(id, titleDoc, { addToMyQueue: true });
+      added++;
+    } catch (e) { console.error('[starter-pack] add failed', id, e); }
+  }));
+  // Ensure founder is seated on the couch so Tonight immediately surfaces the Hero Pick
+  try {
+    if (state.me && (!state.couchMemberIds || !state.couchMemberIds.includes(state.me.id))) {
+      await window.toggleCouchMember(state.me.id);
+    }
+  } catch (_) {}
+  if (added > 0) {
+    logActivity('added', { titleName: `${added} starter favorites` });
+    flashToast(`${added} favorites loaded — Tonight is ready!`, { kind: 'success' });
+  }
+  renderAll();
+};
 
 // Approve a pending title: clears approval fields so it behaves like a normal library entry.
 // Only parents can approve; the guard is defensive since the UI already hides the button.
@@ -8178,6 +8353,7 @@ window.addToLibrary = async function(id) {
   const res = await createTitleWithApprovalCheck(r.id, { ...r, ...extras, moods, votes:{}, watched:false }, { addToMyQueue: true });
   logActivity(res.pending ? 'requested' : 'added', { titleName: r.name, titleId: r.id });
   if (res.pending) flashToast(`"${r.name}" sent for a parent to review.`);
+  else flashToast(`Pulled up "${r.name}" — ready on Tonight`, { kind: 'success' });
   renderSearchResults();
 };
 
@@ -8483,7 +8659,11 @@ function renderSwipeCard() {
   updateSwipeProgress();
   if (swipeIndex >= swipeQueue.length) {
     actions.style.display = 'none';
-    stage.innerHTML = `<div class="swipe-empty"><strong>${swipeQueue.length ? 'All caught up.' : 'Nothing to vote on yet'}</strong>${swipeQueue.length ? `You voted on ${swipeQueue.length} ${swipeQueue.length===1?'title':'titles'}. Back to the couch.` : 'Add some titles to get the couch going.'}</div>`;
+    const done = swipeQueue.length > 0;
+    const ctaHtml = done
+      ? `<button type="button" class="swipe-empty-cta" onclick="closeSwipeMode();showScreen('tonight')">Back to Tonight</button>`
+      : `<button type="button" class="swipe-empty-cta" onclick="closeSwipeMode();showScreen('add')">+ Browse &amp; add movies</button>`;
+    stage.innerHTML = `<div class="swipe-empty"><strong>${done ? 'All caught up.' : 'Nothing to vote on yet'}</strong><p>${done ? `You voted on ${swipeQueue.length} ${swipeQueue.length===1?'title':'titles'}. Ready for the couch.` : 'Add some titles to get the couch going.'}</p>${ctaHtml}</div>`;
     return;
   }
   actions.style.display = 'flex';
@@ -9576,6 +9756,9 @@ function getCurrentMatches() {
     ? state.couchMemberIds
     : state.selectedMembers;
   return state.titles.filter(t => {
+    // A child's request carries their yes vote from the start, so it must wait for a parent here too,
+    // and stay hidden if a parent then marks it adults-only.
+    if (t.approvalStatus === 'pending' || t.approvalStatus === 'declined' || isHiddenByScope(t)) return false;
     if (isWatchedByCouch(t, couch)) return false;
     if (!state.selectedMembers.every(mid => (t.votes||{})[mid] === 'yes')) return false;
     if (!titleMatchesProviders(t)) return false;
@@ -9789,6 +9972,216 @@ window.spinStartWatchparty = function(titleId) {
 
 window.closeSpinModal = function() {
   document.getElementById('spin-modal-bg').classList.remove('on');
+};
+
+// ===== 3-2-1 Couch Runoff (20-second elimination ritual) =====
+let _runoffPool = [];
+let _runoffSeenIds = new Set();
+let _runoffSession = null;
+
+function _computeRunoffPool() {
+  const couch = (state.couchMemberIds && state.couchMemberIds.length)
+    ? state.couchMemberIds
+    : (state.selectedMembers && state.selectedMembers.length ? state.selectedMembers : (state.me ? [state.me.id] : []));
+  const matches = getCurrentMatches();
+  const matchSet = new Set(matches.map(t => t.id));
+  const isEligible = (t) => {
+    if (!t || t.watched) return false;
+    if (isWatchedByCouch(t, couch)) return false;
+    if (isHiddenByScope(t)) return false;
+    if (t.approvalStatus === 'pending' || t.approvalStatus === 'declined') return false;
+    if (!titleMatchesProviders(t)) return false;
+    if (state.selectedMoods.length && !state.selectedMoods.some(m => (t.moods || []).includes(m))) return false;
+    if (isVetoed(t.id)) return false;
+    const tier = tierFor(t.rating);
+    if (tier) {
+      for (const mid of (state.selectedMembers || couch)) {
+        const m = state.members.find(x => x.id === mid);
+        if (!m) continue;
+        const max = m.maxTier != null ? m.maxTier : ageToMaxTier(m.age);
+        if (tier > max) return false;
+      }
+    }
+    const kidCap = getEffectiveTierCap();
+    if (kidCap !== null && tier !== null && tier > kidCap && !state.kidModeOverrides.has(t.id)) return false;
+    return true;
+  };
+  const considerable = (state.titles || []).filter(t => {
+    if (!isEligible(t) || matchSet.has(t.id)) return false;
+    const votes = t.votes || {};
+    return couch.some(mid => votes[mid] === 'yes');
+  });
+  return buildRunoffPool({ matches, considerable, allTitles: state.titles || [], isEligible });
+}
+
+// Title fields are typed by household members, so nothing from them goes into the page unchecked.
+const _runoffImage = (url) => /^https:\/\/[^\s'"()<>\\]+$/.test(url || '') ? `style="background-image:url('${url}')"` : '';
+const _RUNOFF_ACTIONS = {
+  pass: (id) => passRunoffCard(id),
+  pick: (id) => pickRunoffDirect(id),
+  accept: (id) => acceptRunoffWinner(id),
+  together: (id) => runoffStartWatchparty(id)
+};
+function _onRunoffClick(e) {
+  const btn = e.target.closest('[data-runoff-act]');
+  if (btn) _RUNOFF_ACTIONS[btn.dataset.runoffAct](btn.dataset.runoffTitle);
+}
+
+function renderRunoffModal() {
+  const content = document.getElementById('runoff-modal-content');
+  if (!content || !_runoffSession) return;
+  content.onclick = _onRunoffClick;
+  const closeBtn = `<button type="button" class="modal-x-btn" data-action="close" aria-label="Close" onclick="closeRunoffPicker()"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5l-10 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>`;
+  const couch = state.couchMemberIds && state.couchMemberIds.length ? state.couchMemberIds : (state.selectedMembers || []);
+  const remaining = getRemainingCandidates(_runoffSession);
+  const elimSet = new Set(_runoffSession.eliminatedIds || []);
+
+  if (_runoffSession.winnerId) {
+    const winItem = _runoffSession.hand.find(h => h.title.id === _runoffSession.winnerId);
+    const t = winItem && winItem.title;
+    if (!t) { closeRunoffPicker(); return; }
+    const expl = buildMatchExplanation(t, couch) || (t.providers && t.providers[0] ? `On ${escapeHtml(normalizeProviderName(t.providers[0].name))}` : 'Last title standing');
+    const provs = (t.providers || []).slice(0, 4);
+    const provHtml = provs.length
+      ? `<div class="spin-result-providers">${provs.map(p =>
+          _runoffImage(p.logo)
+            ? `<div class="provider-logo" ${_runoffImage(p.logo)} title="${escapeHtml(p.name || '')}"></div>`
+            : `<span class="th-provider th-provider-text">${escapeHtml(normalizeProviderName(p.name) || p.name || '')}</span>`
+        ).join('')}</div>`
+      : '';
+    content.innerHTML = `${closeBtn}
+      <div class="runoff-winner">
+        <div class="runoff-winner-badge">Tonight's winner</div>
+        <div class="spin-result-poster" ${_runoffImage(t.poster)}></div>
+        <div class="spin-result-name">${escapeHtml(t.name)}</div>
+        <div class="spin-result-meta">${escapeHtml(t.year || '')}${t.rating ? ' · ' + escapeHtml(t.rating) : ''}${Number(t.runtime) ? ' · ' + Number(t.runtime) + 'm' : ''}</div>
+        <div class="spin-explanation">${expl}</div>
+        ${provHtml}
+        <div class="runoff-winner-actions">
+          <button type="button" class="spin-accept" data-runoff-act="accept" data-runoff-title="${escapeHtml(t.id)}">Watch this tonight</button>
+          <button type="button" class="spin-watchtogether" data-runoff-act="together" data-runoff-title="${escapeHtml(t.id)}">🎬 Watch together</button>
+          <button type="button" class="spin-reroll" onclick="dealNextRunoff()">↻ Play again</button>
+          <button type="button" class="spin-cancel" onclick="undoRunoff()">← Undo last pass</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  const remCount = remaining.length;
+  const headline = remCount >= 3
+    ? 'Pass on one to narrow it down'
+    : 'Down to two — cut one or pick now';
+  const stepPills = [3, 2, 1].map(n => `<span class="runoff-step-pill ${remCount === n ? 'on' : ''}">${n === 1 ? '1 winner' : n + ' left'}</span>`).join('');
+
+  const cardsHtml = _runoffSession.hand.map(item => {
+    const t = item.title;
+    const isOut = elimSet.has(t.id);
+    const prov = t.providers && t.providers[0] ? normalizeProviderName(t.providers[0].name) : '';
+    const metaParts = [t.year, t.rating, t.runtime ? t.runtime + 'm' : '', prov].filter(Boolean).map(escapeHtml);
+    const reason = item.tier === 'match'
+      ? 'Everyone on the couch said yes'
+      : item.tier === 'considerable'
+        ? 'On your couch list'
+        : 'From your unwatched queue';
+    const actionsHtml = isOut
+      ? `<span class="runoff-out-badge">Passed</span>`
+      : `<div class="runoff-card-actions">
+          ${remCount === 2 ? `<button type="button" class="runoff-pick-btn" data-runoff-act="pick" data-runoff-title="${escapeHtml(t.id)}">Pick</button>` : ''}
+          <button type="button" class="runoff-pass-btn" data-runoff-act="pass" data-runoff-title="${escapeHtml(t.id)}">Pass ✕</button>
+        </div>`;
+    return `<div class="runoff-card ${isOut ? 'is-out' : ''}" data-runoff-id="${escapeHtml(t.id)}">
+      <div class="runoff-poster" ${_runoffImage(t.poster)}></div>
+      <div class="runoff-info">
+        <div class="runoff-name">${escapeHtml(t.name)}</div>
+        <div class="runoff-meta">${metaParts.join(' · ')}</div>
+        <div class="runoff-reason">${escapeHtml(reason)}</div>
+      </div>
+      ${actionsHtml}
+    </div>`;
+  }).join('');
+
+  const canUndo = (_runoffSession.history || []).length > 0;
+  const canRedeal = _runoffPool.length > 3;
+  content.innerHTML = `${closeBtn}
+    <div class="runoff-head">
+      <div class="runoff-eyebrow">3-2-1 Couch Runoff</div>
+      <h3 class="runoff-title">${headline}</h3>
+      <div class="runoff-steps">${stepPills}</div>
+    </div>
+    <div class="runoff-cards">${cardsHtml}</div>
+    <div class="runoff-footer">
+      <button type="button" class="pill" onclick="undoRunoff()" ${canUndo ? '' : 'disabled style="opacity:0.4;pointer-events:none;"'}>← Undo</button>
+      ${canRedeal ? `<button type="button" class="pill" onclick="dealNextRunoff()">↻ Deal 3 new</button>` : `<button type="button" class="pill" onclick="closeRunoffPicker()">Close</button>`}
+    </div>`;
+}
+
+window.openRunoffPicker = function() {
+  _runoffPool = _computeRunoffPool();
+  if (_runoffPool.length < 3) {
+    flashToast('Add at least 3 titles to play 3-2-1 Quick Pick.', { kind: 'info' });
+    return;
+  }
+  _runoffSeenIds = new Set();
+  const dealt = dealRunoffHand(_runoffPool, _runoffSeenIds, 3);
+  _runoffSeenIds = dealt.nextSeenIds;
+  _runoffSession = createRunoffSession(dealt.hand);
+  const bg = document.getElementById('runoff-modal-bg');
+  if (!bg) return;
+  renderRunoffModal();
+  bg.classList.add('on');
+  try { activateFocusTrap(bg); } catch (_) {}
+  try { haptic('light'); } catch (_) {}
+};
+
+window.closeRunoffPicker = function() {
+  const bg = document.getElementById('runoff-modal-bg');
+  if (bg) bg.classList.remove('on');
+  try { deactivateFocusTrap(); } catch (_) {}
+};
+
+window.passRunoffCard = function(titleId) {
+  if (!_runoffSession) return;
+  _runoffSession = eliminateRunoffCard(_runoffSession, titleId);
+  try { haptic(_runoffSession.winnerId ? 'success' : 'light'); } catch (_) {}
+  renderRunoffModal();
+};
+
+window.pickRunoffDirect = function(titleId) {
+  if (!_runoffSession) return;
+  _runoffSession = pickRunoffWinnerDirect(_runoffSession, titleId);
+  try { haptic('success'); } catch (_) {}
+  renderRunoffModal();
+};
+
+window.undoRunoff = function() {
+  if (!_runoffSession) return;
+  _runoffSession = undoRunoffStep(_runoffSession);
+  try { haptic('light'); } catch (_) {}
+  renderRunoffModal();
+};
+
+window.dealNextRunoff = function() {
+  _runoffPool = _computeRunoffPool();
+  if (_runoffPool.length < 2) { closeRunoffPicker(); return; }
+  const dealt = dealRunoffHand(_runoffPool, _runoffSeenIds, Math.min(3, _runoffPool.length));
+  _runoffSeenIds = dealt.nextSeenIds;
+  _runoffSession = createRunoffSession(dealt.hand);
+  try { haptic('light'); } catch (_) {}
+  renderRunoffModal();
+};
+
+window.acceptRunoffWinner = function(id) {
+  closeRunoffPicker();
+  const t = (state.titles || []).find(x => x.id === id);
+  if (t) logActivity('picked', { titleName: t.name, titleId: t.id });
+  openScheduleModal(id);
+};
+
+window.runoffStartWatchparty = function(titleId) {
+  closeRunoffPicker();
+  const existing = wpForTitle(titleId);
+  if (existing) openWatchpartyLive(existing.id);
+  else openWatchpartyStart(titleId);
 };
 
 // === Personal queues ===
@@ -10054,11 +10447,14 @@ function resolveT3Visibility() {
   return true;
 }
 
-function renderNext3() {
+function renderNext3(excludeIds) {
   const section = document.getElementById('next3-section');
   const list = document.getElementById('next3-list');
   if (!section || !list) return;
-  const next3 = getGroupNext3();
+  const rawNext3 = getGroupNext3();
+  const next3 = excludeIds && excludeIds.size
+    ? rawNext3.filter(item => item && item.title && !excludeIds.has(item.title.id))
+    : rawNext3;
   if (!next3.length) { section.style.display = 'none'; return; }
   section.style.display = 'block';
   list.innerHTML = next3.map((item, i) => {
@@ -17867,9 +18263,19 @@ let onboardSeedItems = [];
 let onboardSelectedSeeds = new Set();
 
 async function maybeStartOnboarding() {
-  // Only show first time ever across the app (not once per group)
+  // Phase 9's #onboarding-overlay (maybeShowFirstRunOnboarding) is now the single
+  // canonical first-run intro. Never fire the legacy #onboard-modal-bg on top of it
+  // or for any user who has already completed onboarding on another device.
+  if (_onboardingShownThisSession) return;
+  const liveMe = state.me ? (state.members || []).find(m => m.id === state.me.id) : null;
+  if ((liveMe && liveMe.seenOnboarding === true) || (state.me && state.me.seenOnboarding === true)) {
+    try { localStorage.setItem('qn_onboarded', '1'); } catch (_) {}
+    return;
+  }
   if (localStorage.getItem('qn_onboarded')) return;
-  // Wait a tick for startSync to fire so we know if the library is empty
+  // Defer cleanly to #onboarding-overlay if present in DOM
+  if (document.getElementById('onboarding-overlay')) return;
+  // Fallback only if #onboarding-overlay does not exist
   setTimeout(() => {
     // If this group has stuff in it already (someone else added things), skip the seed step but still show intro
     onboardStep = 0;
@@ -18358,7 +18764,8 @@ function renderTonightHero(topMatch, couch) {
       ${provHtml}
       <div class="th-cta-row">
         <button type="button" class="th-cta-primary" data-act="open">View</button>
-        <button type="button" class="th-cta-secondary" data-act="spin">🎲 Spin again</button>
+        <button type="button" class="th-cta-secondary" data-act="spin">🎲 Spin</button>
+        ${((state.titles || []).filter(x => !x.watched).length >= 3) ? '<button type="button" class="th-cta-secondary" data-act="runoff">⚡ 3-2-1</button>' : ''}
       </div>
     </div>
   </div>`;
@@ -18378,8 +18785,13 @@ function renderTonightHero(topMatch, couch) {
   });
   const primary = heroEl.querySelector('[data-act="open"]');
   const secondary = heroEl.querySelector('[data-act="spin"]');
+  const runoffBtn = heroEl.querySelector('[data-act="runoff"]');
   if (primary) primary.addEventListener('click', openDetail);
   if (secondary) secondary.addEventListener('click', spinAgain);
+  if (runoffBtn) runoffBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (typeof openRunoffPicker === 'function') openRunoffPicker();
+  });
 }
 
 // V5 renderCouchViz — see variant-5-roster-control.html for the design contract.
@@ -18406,7 +18818,8 @@ function renderCouchViz() {
 
   // Sub-line copy (dynamic per V5 spec)
   let subText;
-  if (numIn === 0) subText = "Tap who's watching";
+  if (total <= 1) subText = "Just you so far — invite your household";
+  else if (numIn === 0) subText = "Tap who's watching";
   else if (numIn === 1 && meIsIn) subText = "It's just you so far — tap others in";
   else if (numIn === total && total > 0) subText = "Whole couch is in";
   else subText = `${numIn} ${numIn === 1 ? 'is' : 'are'} watching`;
@@ -18455,10 +18868,11 @@ function renderCouchViz() {
       </div>`);
     });
     html.push(`</div>`);
-    // Single context-aware action — "Mark everyone in" when no one is in, "Clear couch"
-    // when someone is in. No "Send pushes" link by default (long-press on out-chip
-    // already does this — surfacing as a button doubles up the affordance).
-    if (numIn < total) {
+    // Single context-aware action — invite when solo, "Mark everyone in" when not all in,
+    // "Clear couch" when everyone is in.
+    if (total <= 1) {
+      html.push(`<div class="chip-action-row"><button type="button" class="action-link action-link--invite" onclick="openInviteShare()">+ Invite household</button></div>`);
+    } else if (numIn < total) {
       html.push(`<div class="chip-action-row"><button type="button" class="action-link" data-act="mark-all">Mark everyone in</button></div>`);
     } else if (numIn > 0) {
       html.push(`<div class="chip-action-row"><button type="button" class="action-link" data-act="clear-all">Clear couch</button></div>`);
@@ -18567,7 +18981,7 @@ function renderCouchViz() {
   // 14-09 / D-10 — anchor onboarding tooltip on the FIRST out-state pill (was .seat-cell.empty
   // before V5; now anchored to the equivalent V5 affordance). Same maybeShowTooltip key
   // ('couchSeating') so users who already dismissed the 14-04 version don't see it again.
-  const firstOutPill = container.querySelector('.pill.out');
+  const firstOutPill = total > 1 ? container.querySelector('.pill.out') : null;
   if (firstOutPill && typeof maybeShowTooltip === 'function') {
     setTimeout(() => maybeShowTooltip('couchSeating', firstOutPill, 'Tap any pill to mark them in. Long-press to send a push.', { placement: 'above' }), 200);
   }
