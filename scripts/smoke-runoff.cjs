@@ -38,6 +38,34 @@ async function run() {
   ok('buildRunoffPool deduplicates and excludes watched', pool.length === 4 && pool.map(p => p.title.id).join(',') === 'm1,m2,m3,m4');
   ok('buildRunoffPool preserves priority tiers', pool[0].tier === 'match' && pool[2].tier === 'considerable' && pool[3].tier === 'queue');
 
+  // A child's unapproved request already has their yes vote, so it can arrive as a "match".
+  const gated = mod.buildRunoffPool({
+    matches: [{ ...t1, approvalStatus: 'pending' }, t2],
+    considerable: [{ ...t3, approvalStatus: 'declined' }],
+    allTitles: [t4],
+    isEligible: t => !t.approvalStatus
+  });
+  ok('unapproved requests are never dealt, even as matches', gated.map(p => p.title.id).join(',') === 'm2,m4');
+
+  // Same promise for Spin: run the app's real getCurrentMatches for a child alone on the couch.
+  const appSource = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const matchesSource = (appSource.match(/^function getCurrentMatches\(\) \{\n[\s\S]*?^\}/m) || [''])[0];
+  const yes = { votes: { m_kid: 'yes' } };
+  const offered = new Function('state', 'isWatchedByCouch', 'titleMatchesProviders', 'tierFor', 'ageToMaxTier', 'getEffectiveTierCap',
+    `${matchesSource}; return getCurrentMatches();`)(
+    {
+      selectedMembers: ['m_kid'], couchMemberIds: ['m_kid'], members: [{ id: 'm_kid', age: 8 }], kidModeOverrides: new Set(),
+      titles: [
+        { id: 'asked', approvalStatus: 'pending', ...yes },
+        { id: 'refused', approvalStatus: 'declined', ...yes },
+        { id: 'approved', approvalStatus: 'approved', ...yes },
+        { id: 'plain', ...yes }
+      ]
+    },
+    () => false, () => true, () => null, () => 2, () => null
+  ).map(t => t.id).join(',');
+  ok('Spin only offers titles a parent has approved', offered === 'approved,plain', offered);
+
   // 2. Dealing hands & cycling without duplicates
   const d1 = mod.dealRunoffHand(pool, new Set(), 3);
   ok('dealRunoffHand deals 3 distinct titles', d1.hand.length === 3 && d1.hand[0].title.id === 'm1' && d1.hand[2].title.id === 'm3');

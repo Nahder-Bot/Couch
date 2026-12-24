@@ -317,10 +317,10 @@ function buildMatchExplanation(t, couchMemberIds, opts) {
       if (brand && couchServices.has(brand)) { matchedBrand = brand; break; }
     }
     if (matchedBrand) {
-      phrases.push('Available on ' + matchedBrand);
+      phrases.push('Available on ' + escapeHtml(matchedBrand));
     } else {
       const firstBrand = normalizeProviderName(providers[0] && providers[0].name);
-      if (firstBrand) phrases.push('Streaming on ' + firstBrand);
+      if (firstBrand) phrases.push('Streaming on ' + escapeHtml(firstBrand));
     }
   }
 
@@ -9756,6 +9756,8 @@ function getCurrentMatches() {
     ? state.couchMemberIds
     : state.selectedMembers;
   return state.titles.filter(t => {
+    // A child's request carries their yes vote from the start, so it must wait for a parent here too.
+    if (t.approvalStatus === 'pending' || t.approvalStatus === 'declined') return false;
     if (isWatchedByCouch(t, couch)) return false;
     if (!state.selectedMembers.every(mid => (t.votes||{})[mid] === 'yes')) return false;
     if (!titleMatchesProviders(t)) return false;
@@ -10011,9 +10013,23 @@ function _computeRunoffPool() {
   return buildRunoffPool({ matches, considerable, allTitles: state.titles || [], isEligible });
 }
 
+// Title fields are typed by household members, so nothing from them goes into the page unchecked.
+const _runoffImage = (url) => /^https:\/\/[^\s'"()<>\\]+$/.test(url || '') ? `style="background-image:url('${url}')"` : '';
+const _RUNOFF_ACTIONS = {
+  pass: (id) => passRunoffCard(id),
+  pick: (id) => pickRunoffDirect(id),
+  accept: (id) => acceptRunoffWinner(id),
+  together: (id) => runoffStartWatchparty(id)
+};
+function _onRunoffClick(e) {
+  const btn = e.target.closest('[data-runoff-act]');
+  if (btn) _RUNOFF_ACTIONS[btn.dataset.runoffAct](btn.dataset.runoffTitle);
+}
+
 function renderRunoffModal() {
   const content = document.getElementById('runoff-modal-content');
   if (!content || !_runoffSession) return;
+  content.onclick = _onRunoffClick;
   const closeBtn = `<button type="button" class="modal-x-btn" data-action="close" aria-label="Close" onclick="closeRunoffPicker()"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5l-10 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>`;
   const couch = state.couchMemberIds && state.couchMemberIds.length ? state.couchMemberIds : (state.selectedMembers || []);
   const remaining = getRemainingCandidates(_runoffSession);
@@ -10023,26 +10039,26 @@ function renderRunoffModal() {
     const winItem = _runoffSession.hand.find(h => h.title.id === _runoffSession.winnerId);
     const t = winItem && winItem.title;
     if (!t) { closeRunoffPicker(); return; }
-    const expl = buildMatchExplanation(t, couch) || (t.providers && t.providers[0] ? `On ${normalizeProviderName(t.providers[0].name)}` : 'Last title standing');
+    const expl = buildMatchExplanation(t, couch) || (t.providers && t.providers[0] ? `On ${escapeHtml(normalizeProviderName(t.providers[0].name))}` : 'Last title standing');
     const provs = (t.providers || []).slice(0, 4);
     const provHtml = provs.length
       ? `<div class="spin-result-providers">${provs.map(p =>
-          p.logo
-            ? `<div class="provider-logo" style="background-image:url('${p.logo}')" title="${escapeHtml(p.name || '')}"></div>`
+          _runoffImage(p.logo)
+            ? `<div class="provider-logo" ${_runoffImage(p.logo)} title="${escapeHtml(p.name || '')}"></div>`
             : `<span class="th-provider th-provider-text">${escapeHtml(normalizeProviderName(p.name) || p.name || '')}</span>`
         ).join('')}</div>`
       : '';
     content.innerHTML = `${closeBtn}
       <div class="runoff-winner">
         <div class="runoff-winner-badge">Tonight's winner</div>
-        <div class="spin-result-poster" style="background-image:url('${t.poster || ''}')"></div>
+        <div class="spin-result-poster" ${_runoffImage(t.poster)}></div>
         <div class="spin-result-name">${escapeHtml(t.name)}</div>
-        <div class="spin-result-meta">${escapeHtml(t.year || '')}${t.rating ? ' · ' + escapeHtml(t.rating) : ''}${t.runtime ? ' · ' + t.runtime + 'm' : ''}</div>
+        <div class="spin-result-meta">${escapeHtml(t.year || '')}${t.rating ? ' · ' + escapeHtml(t.rating) : ''}${Number(t.runtime) ? ' · ' + Number(t.runtime) + 'm' : ''}</div>
         <div class="spin-explanation">${expl}</div>
         ${provHtml}
         <div class="runoff-winner-actions">
-          <button type="button" class="spin-accept" onclick="acceptRunoffWinner('${t.id}')">Watch this tonight</button>
-          <button type="button" class="spin-watchtogether" onclick="runoffStartWatchparty('${t.id}')">🎬 Watch together</button>
+          <button type="button" class="spin-accept" data-runoff-act="accept" data-runoff-title="${escapeHtml(t.id)}">Watch this tonight</button>
+          <button type="button" class="spin-watchtogether" data-runoff-act="together" data-runoff-title="${escapeHtml(t.id)}">🎬 Watch together</button>
           <button type="button" class="spin-reroll" onclick="dealNextRunoff()">↻ Play again</button>
           <button type="button" class="spin-cancel" onclick="undoRunoff()">← Undo last pass</button>
         </div>
@@ -10069,11 +10085,11 @@ function renderRunoffModal() {
     const actionsHtml = isOut
       ? `<span class="runoff-out-badge">Passed</span>`
       : `<div class="runoff-card-actions">
-          ${remCount === 2 ? `<button type="button" class="runoff-pick-btn" onclick="pickRunoffDirect('${t.id}')">Pick</button>` : ''}
-          <button type="button" class="runoff-pass-btn" onclick="passRunoffCard('${t.id}')">Pass ✕</button>
+          ${remCount === 2 ? `<button type="button" class="runoff-pick-btn" data-runoff-act="pick" data-runoff-title="${escapeHtml(t.id)}">Pick</button>` : ''}
+          <button type="button" class="runoff-pass-btn" data-runoff-act="pass" data-runoff-title="${escapeHtml(t.id)}">Pass ✕</button>
         </div>`;
     return `<div class="runoff-card ${isOut ? 'is-out' : ''}" data-runoff-id="${escapeHtml(t.id)}">
-      <div class="runoff-poster" style="background-image:url('${t.poster || ''}')"></div>
+      <div class="runoff-poster" ${_runoffImage(t.poster)}></div>
       <div class="runoff-info">
         <div class="runoff-name">${escapeHtml(t.name)}</div>
         <div class="runoff-meta">${metaParts.join(' · ')}</div>

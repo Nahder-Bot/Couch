@@ -3,22 +3,21 @@
 
 /**
  * Build a deduplicated, priority-ordered pool of eligible unwatched titles.
- * Priority: Tonight's matches -> Worth considering -> remaining eligible queue titles.
+ * Priority: Tonight's matches -> Worth considering -> remaining queue titles.
+ * isEligible (approval, veto, age, filters) applies to every group.
  */
 export function buildRunoffPool({ matches = [], considerable = [], allTitles = [], isEligible = () => true } = {}) {
   const seen = new Set();
   const pool = [];
   const pushIfNew = (t, tier) => {
     if (!t || !t.id || seen.has(t.id)) return;
-    if (t.watched) return;
+    if (t.watched || !isEligible(t)) return;
     seen.add(t.id);
     pool.push({ title: t, tier });
   };
   for (const t of matches) pushIfNew(t, 'match');
   for (const t of considerable) pushIfNew(t, 'considerable');
-  for (const t of allTitles) {
-    if (isEligible(t)) pushIfNew(t, 'queue');
-  }
+  for (const t of allTitles) pushIfNew(t, 'queue');
   return pool;
 }
 
