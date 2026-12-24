@@ -1771,6 +1771,23 @@ async function run() {
     });
   });
 
+  await describe('Replies to activity', async () => {
+    const entry = 'families/fam1/activity/a_reply';
+    const who = { actingUid: UID_MEMBER, memberId: 'm_UID_MEMBER', memberName: 'Member' };
+    const replies = firebase.firestore.FieldValue.arrayUnion({ ...who, text: 'Ha', ts: 1 });
+    const fresh = () => assertSucceeds(owner.doc(entry).set({ kind: 'added', actorId: 'm_UID_OWNER', ts: 1, actingUid: UID_OWNER, memberId: 'm_UID_OWNER' }));
+    await it('#reply-01 a member replies to somebody else\'s entry -> ALLOWED', async () => {
+      await fresh();
+      await assertSucceeds(member.doc(entry).update({ ...who, replies }));
+    });
+    await it('#reply-02 unsigned, signed as someone else, or from a stranger -> DENIED', async () => {
+      await fresh();
+      await assertFails(member.doc(entry).update({ replies }));
+      await assertFails(member.doc(entry).update({ ...who, actingUid: UID_OWNER, replies }));
+      await assertFails(stranger.doc(entry).update({ ...who, actingUid: UID_STRANGER, replies }));
+    });
+  });
+
   await describe('Family watch-night planner changeProposals & parent edit rules', async () => {
     await it('#plan-01 non-host member submits changeProposal on top-level watchparty -> ALLOWED', async () => {
       await assertSucceeds(member.doc('watchparties/wp_phase30_test').update({

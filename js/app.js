@@ -3087,6 +3087,7 @@ window.openFlowBResponseScreen = function(intentId) {
   modal.classList.add('on');
 };
 
+window.renderFlowBResponseScreen = renderFlowBResponseScreen; // the counter form's Back button
 function renderFlowBResponseScreen() {
   const modal = document.getElementById('flow-b-response-modal');
   if (!modal) return;
@@ -4358,6 +4359,13 @@ function showInviteExpiredScreen() {
   } catch(e) {}
   const sc = document.getElementById('invite-expired-screen'); if (sc) sc.style.display = 'block';
 }
+
+// "Sign in instead" on either invite screen.
+window.leaveInviteForSignIn = function() {
+  ['invite-redeem-screen', 'invite-expired-screen']
+    .forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
+  showPreAuthScreen('signin-screen');
+};
 
 // Fetch a minimal invite preview. Uses the consumeGuestInvite CF in 'preview' mode
 // (does NOT consume the invite). Returns { durationLabel, expiresLabel } or { expired: true }.
@@ -7135,7 +7143,7 @@ function renderFullQueue(el, presetList) {
         <div class="full-queue-meta">${escapeHtml(t.year||'')} · ${escapeHtml(t.kind||'')}${t.runtime?' · '+t.runtime+'m':''}</div>
       </div>
       <div class="full-queue-handle" title="Drag to reorder">☰</div>
-      <button class="full-queue-remove" aria-label="Remove from queue" onclick="applyVote('${t.id}', state.me?.id, 'yes')" title="Remove">✕</button>
+      <button class="full-queue-remove" aria-label="Remove from queue" onclick="toggleMyQueue('${t.id}')" title="Remove">✕</button>
     </div>`;
   }).join('');
   attachQueueDragReorder(el, myQueue);
@@ -10185,16 +10193,15 @@ window.runoffStartWatchparty = function(titleId) {
 };
 
 // === Personal queues ===
-// Kept as a compatibility shim — everything now routes through applyVote.
-// "Adding to queue" = vote Yes. "Removing from queue" = clear your Yes vote.
+// "Adding to queue" = vote Yes. "Removing from queue" = take it out and clear your Yes vote.
+// Goes by the queue, not the vote: a title you add yourself is queued before you vote on it.
 window.toggleMyQueue = async function(id) {
-  if (!state.me) return;
+  if (!state.me || guardReadOnlyWrite()) return;
   const t = state.titles.find(x => x.id === id);
   if (!t) return;
-  const currentVote = (t.votes || {})[state.me.id];
-  // If already Yes, calling applyVote with 'yes' toggles it off (clears the vote, removes from queue).
-  // If not Yes, we set it to Yes (adds to queue).
-  await applyVote(id, state.me.id, 'yes');
+  const inQueue = !!(t.queues && t.queues[state.me.id] != null);
+  const currentVote = (t.votes || {})[state.me.id] || null;
+  await saveVote(t, state.me.id, inQueue ? (currentVote === 'yes' ? null : currentVote) : 'yes');
 };
 
 function getMyQueueTitles() {
@@ -10582,34 +10589,40 @@ function renderActivity() {
     else if (a.kind === 'declined') text = `<strong>${safeActor}</strong> kept ${titleLink} off the couch`;
     else text = `<strong>${safeActor}</strong> did something`;
     const replyCount = (a.replies || []).length;
-    return `<div class="activity-item" id="act-${a.id || a.ts}" onclick="toggleActivityExpand('${a.ts}')">
+    const open = a.id === expandedActivityId;
+    return `<div class="activity-item${open ? ' expanded' : ''}" onclick="toggleActivityExpand('${a.id}')">
       <div class="activity-avatar" style="background:${color};cursor:pointer;" onclick="event.stopPropagation();openProfile('${a.actorId}')">${escapeHtml(initial)}</div>
       <div style="flex:1;">
         <div class="activity-text">${text}</div>
         <div class="activity-time">${formatTime(a.ts)}</div>
         ${replyCount>0?`<div class="activity-reply-count">💬 ${replyCount} ${replyCount===1?'reply':'replies'}</div>`:''}
+        ${open ? activityRepliesHtml(a) : ''}
       </div>
     </div>`;
   }).join('');
   const moreHtml = (total > COLLAPSED_N)
     ? `<button class="activity-show-more" type="button" onclick="toggleActivityExpand_all()">${activityExpanded ? 'Show less' : `Show all (${total - COLLAPSED_N} more)`}</button>`
     : '';
+  // The list redraws whenever anyone in the group does something: keep a half-written reply.
+  const before = document.getElementById('activity-reply-' + expandedActivityId);
+  const draft = before ? before.value : '';
+  const typing = !!before && document.activeElement === before;
   el.innerHTML = itemsHtml + moreHtml;
+  const after = document.getElementById('activity-reply-' + expandedActivityId);
+  if (after) { after.value = draft; if (typing) after.focus(); }
 }
 
-let expandedActivityTs = null;
+let expandedActivityId = null;
 
-window.toggleActivityExpand = function(ts) {
-  ts = parseInt(ts);
-  if (expandedActivityTs === ts) { expandedActivityTs = null; renderActivity(); return; }
-  expandedActivityTs = ts;
-  const a = recentActivity.find(x => x.ts === ts);
-  if (!a) return;
-  const el = document.getElementById('act-' + ts);
-  if (!el) return;
-  el.classList.add('expanded');
-  const replies = a.replies || [];
-  const repliesHtml = replies.map(r => {
+window.toggleActivityExpand = function(id) {
+  expandedActivityId = expandedActivityId === id ? null : id;
+  renderActivity();
+  const input = document.getElementById('activity-reply-' + id);
+  if (input) input.focus();
+};
+
+function activityRepliesHtml(a) {
+  const repliesHtml = (a.replies || []).map(r => {
     const rm = state.members.find(x => x.id === r.memberId);
     const rcolor = rm ? rm.color : 'var(--ink-faint)';
     return `<div class="activity-reply">
@@ -10618,29 +10631,30 @@ window.toggleActivityExpand = function(ts) {
     </div>`;
   }).join('');
   const inputHtml = state.me ? `<div class="activity-reply-input" onclick="event.stopPropagation()">
-    <input type="text" id="activity-reply-${ts}" placeholder="Reply..." maxlength="280" onkeydown="if(event.key==='Enter')postActivityReply(${ts})">
-    <button onclick="postActivityReply(${ts})">Send</button>
+    <input type="text" id="activity-reply-${a.id}" placeholder="Reply..." maxlength="280" onkeydown="if(event.key==='Enter')postActivityReply('${a.id}')">
+    <button onclick="postActivityReply('${a.id}')">Send</button>
   </div>` : '';
-  el.insertAdjacentHTML('beforeend', `<div class="activity-replies" onclick="event.stopPropagation()">${repliesHtml}${inputHtml}</div>`);
-  const input = document.getElementById('activity-reply-' + ts);
-  if (input) input.focus();
-};
+  return `<div class="activity-replies" onclick="event.stopPropagation()">${repliesHtml}${inputHtml}</div>`;
+}
 
-window.postActivityReply = async function(ts) {
+window.postActivityReply = async function(id) {
   if (!state.me) return;
   if (guardReadOnlyWrite()) return;                // Plan 5.8 D-15: no replies from unclaimed post-grace
-  const input = document.getElementById('activity-reply-' + ts);
+  const inputId = 'activity-reply-' + id;
+  const input = document.getElementById(inputId);
   if (!input) return;
   const text = input.value.trim();
-  if (!text) return;
+  if (!text || !recentActivity.some(x => x.id === id)) return;
   input.value = '';
-  const a = recentActivity.find(x => x.ts === ts);
-  if (!a || !a.id) return;
-  const existing = a.replies || [];
-  const reply = { ...writeAttribution(), text, ts: Date.now() };
+  // The rules want to see who is saving on the record itself, not only inside the reply.
+  const who = writeAttribution();
   try {
-    await updateDoc(doc(activityRef(), a.id), { replies: [...existing, reply] });
-  } catch(e) { flashToast('Could not reply. Try again.', { kind: 'warn' }); }
+    await updateDoc(doc(activityRef(), id), { ...who, replies: arrayUnion({ ...who, text, ts: Date.now() }) });
+  } catch(e) {
+    const again = document.getElementById(inputId);
+    if (again && !again.value) again.value = text; // don't make them type it twice
+    flashToast('Could not reply. Try again.', { kind: 'warn' });
+  }
 };
 
 // === TV progress (per-member) ===
@@ -12726,8 +12740,8 @@ function renderDvrSlider(wp, mine) {
     <span class="wp-dvr-label">Wait up</span>
     <input type="range" min="0" max="100" value="${initialPos}" step="0.5"
       class="wp-dvr-input"
-      oninput="updateDvrReadout(positionToSeconds(this.value))"
-      onchange="setDvrOffset('${escapeHtml(wp.id)}', positionToSeconds(this.value))"
+      oninput="onDvrSlide(this.value)"
+      onchange="onDvrSlide(this.value, '${escapeHtml(wp.id)}')"
       aria-label="${escapeHtml(ariaLabel)}" />
     <span class="wp-dvr-readout" id="wp-dvr-readout">${readoutHtml}</span>
   </div>`;
@@ -12758,6 +12772,13 @@ window.updateDvrReadout = function(secInput) {
   el.innerHTML = sec > 0
     ? `<em class="serif-italic">holding ${escapeHtml(text)}</em>`
     : escapeHtml(text);
+};
+
+// The slider's own positions (0-100) become seconds here. Letting go (wpId given) also saves.
+window.onDvrSlide = function(position, wpId) {
+  const sec = positionToSeconds(position);
+  updateDvrReadout(sec);
+  if (wpId) setDvrOffset(wpId, sec);
 };
 
 let _dvrThrottleHandle = null;
@@ -14903,6 +14924,11 @@ window.closePastParties = function() {
   state.pastPartiesShownCount = null;
 };
 
+window.showOlderParties = function(count) {
+  state.pastPartiesShownCount = count;
+  renderPastParties();
+};
+
 function renderPastParties() {
   const el = document.getElementById('past-parties-list');
   if (!el) return;
@@ -14950,8 +14976,8 @@ function renderPastParties() {
   // Phase 26 / RPLY-26-PAGE — pagination affordance per UI-SPEC §4.
   const showOlderHtml = allArchived.length > shownCount
     ? `<div class="past-parties-show-older" role="button" tabindex="0"
-          onclick="state.pastPartiesShownCount = (state.pastPartiesShownCount || ${PAST_PARTIES_PAGE_SIZE}) + ${PAST_PARTIES_PAGE_SIZE}; renderPastParties();"
-          onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();state.pastPartiesShownCount = (state.pastPartiesShownCount || ${PAST_PARTIES_PAGE_SIZE}) + ${PAST_PARTIES_PAGE_SIZE}; renderPastParties();}"
+          onclick="showOlderParties(${shownCount + PAST_PARTIES_PAGE_SIZE})"
+          onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showOlderParties(${shownCount + PAST_PARTIES_PAGE_SIZE});}"
           aria-label="Show older parties">
         Show older parties <span class="past-parties-chevron" aria-hidden="true">›</span>
       </div>`
@@ -15717,7 +15743,7 @@ function renderYearInReview(stats) {
       ${g.topProvider ? `<div class="yir-stat"><span class="yir-stat-label">Most-used service</span><span class="yir-stat-value small">${escapeHtml(g.topProvider.name)}</span><span class="yir-stat-sub">${g.topProvider.count} ${g.topProvider.count===1?'title':'titles'}</span></div>` : ''}
       ${g.topMood ? `<div class="yir-stat"><span class="yir-stat-label">Group mood</span><span class="yir-stat-value small">${twemojiImg((moodById(g.topMood.id)||{}).icon, (moodById(g.topMood.id)||{}).label)} ${(moodById(g.topMood.id)||{}).label||escapeHtml(g.topMood.id)}</span><span class="yir-stat-sub">The vibe this year</span></div>` : ''}
       ${g.groupTopRated ? `<div class="yir-stat wide"><span class="yir-stat-label">Highest-rated pick</span><span class="yir-stat-value small">${escapeHtml(g.groupTopRated.t.name)}</span><span class="yir-stat-sub">${formatScore(g.groupTopRated.avg)}/10 average · ${g.groupTopRated.count} ratings</span></div>` : ''}
-      ${g.topDisagreement ? `<div class="yir-stat wide"><span class="yir-stat-label">Biggest split</span><span class="yir-stat-value small">${escapeHtml(g.topDisagreement.t.name)}</span><span class="yir-stat-sub">Ratings ranged from ${Math.min(...g.topDisagreement.stars)}★ to ${Math.max(...g.topDisagreement.stars)}★</span></div>` : ''}
+      ${g.topDisagreement ? `<div class="yir-stat wide"><span class="yir-stat-label">Biggest split</span><span class="yir-stat-value small">${escapeHtml(g.topDisagreement.t.name)}</span><span class="yir-stat-sub">Scores ranged from ${formatScore(Math.min(...g.topDisagreement.scores))} to ${formatScore(Math.max(...g.topDisagreement.scores))} out of 10</span></div>` : ''}
       ${g.bestPair ? `<div class="yir-stat wide"><span class="yir-stat-label">Most in sync</span><div class="yir-pair-row"><div class="yir-pair-avatars"><div class="who-avatar" style="background:${g.bestPair.a.color};">${avatarContent(g.bestPair.a)}</div><div class="who-avatar" style="background:${g.bestPair.b.color};">${avatarContent(g.bestPair.b)}</div></div><div style="flex:1;"><strong>${escapeHtml(g.bestPair.a.name)} & ${escapeHtml(g.bestPair.b.name)}</strong><div style="font-size:var(--t-meta);color:var(--ink-dim);">${g.bestPair.diff.toFixed(1)} point average gap across ${g.bestPair.sharedCount} shared watches</div></div></div></div>` : ''}
       ${g.mostCommented ? `<div class="yir-stat"><span class="yir-stat-label">Most talked about</span><span class="yir-stat-value small">${escapeHtml(g.mostCommented.name)}</span><span class="yir-stat-sub">${g.mostCommented.commentCount} comments</span></div>` : ''}
       ${g.bestWp ? `<div class="yir-stat"><span class="yir-stat-label">Best watchparty</span><span class="yir-stat-value small">${escapeHtml(g.bestWp.titleName)}</span><span class="yir-stat-sub">${(g.bestWp.reactions||[]).length} reactions</span></div>` : ''}
@@ -15911,19 +15937,19 @@ function buildStorySlides(stats) {
     slides.push({
       eyebrow: 'Most in sync',
       headline: `${g.bestPair.a.name} & ${g.bestPair.b.name}`,
-      body: `Barely ${g.bestPair.diff.toFixed(1)} stars apart on average across ${g.bestPair.sharedCount} shared watches.`
+      body: `Barely ${g.bestPair.diff.toFixed(1)} points apart on average across ${g.bestPair.sharedCount} shared watches.`
     });
   }
 
   // 11. Biggest split
   if (g.topDisagreement) {
-    const min = Math.min(...g.topDisagreement.stars);
-    const max = Math.max(...g.topDisagreement.stars);
+    const min = formatScore(Math.min(...g.topDisagreement.scores));
+    const max = formatScore(Math.max(...g.topDisagreement.scores));
     slides.push({
       eyebrow: 'Biggest split',
       headline: g.topDisagreement.t.name,
       poster: g.topDisagreement.t.poster || '',
-      body: `Ratings ran from ${min}★ to ${max}★. Someone was wrong.`
+      body: `Scores ran from ${min} to ${max} out of 10. Someone was wrong.`
     });
   }
 
@@ -19225,9 +19251,9 @@ window.openTileActionSheet = function(titleId, e) {
     const meId = state.me.id;
     const inQueue = !!(t.queues && t.queues[meId] != null);
     if (inQueue) {
-      items.push(`<button class="action-sheet-item" onclick="closeActionSheet();applyVote('${titleId}','${meId}','yes')"><span class="icon">✓</span>In your queue · Tap to remove</button>`);
+      items.push(`<button class="action-sheet-item" onclick="closeActionSheet();toggleMyQueue('${titleId}')"><span class="icon">✓</span>In your queue · Tap to remove</button>`);
     } else {
-      items.push(`<button class="action-sheet-item" onclick="closeActionSheet();applyVote('${titleId}','${meId}','yes')"><span class="icon">＋</span>Add to your queue</button>`);
+      items.push(`<button class="action-sheet-item" onclick="closeActionSheet();toggleMyQueue('${titleId}')"><span class="icon">＋</span>Add to your queue</button>`);
     }
     // 1. Watch tonight — start a watchparty immediately (highest-commitment).
     items.push(`<button class="action-sheet-item" onclick="closeActionSheet();openWatchpartyStart('${titleId}')"><span class="icon">🎬</span>Watch tonight</button>`);
@@ -19754,11 +19780,15 @@ async function applyVote(titleId, memberId, vote) {
   if (guardReadOnlyWrite()) return;
   const t = state.titles.find(x => x.id === titleId);
   if (!t) return;
+  // Toggle semantics: tapping the same vote again clears it
+  await saveVote(t, memberId, (t.votes || {})[memberId] === vote ? null : vote);
+}
+
+// Saves exactly this vote (null = no vote) and keeps the queue in step with it.
+async function saveVote(t, memberId, newVote) {
+  const titleId = t.id;
   const votes = { ...(t.votes || {}) };
   const queues = { ...(t.queues || {}) };
-  const prevVote = votes[memberId];
-  // Toggle semantics: tapping the same vote again clears it
-  const newVote = prevVote === vote ? null : vote;
   if (newVote === null) delete votes[memberId];
   else votes[memberId] = newVote;
   // Queue sync
@@ -20166,6 +20196,7 @@ window.openFlowAPicker = function() {
 // Lazy-creates a single #flow-a-picker-modal container which is reused across picker /
 // roster / response screens (each render replaces innerHTML). This keeps DOM count low
 // and avoids competing focus traps when the user toggles between screens.
+window.renderFlowAPickerScreen = renderFlowAPickerScreen; // the roster's Back button
 function renderFlowAPickerScreen() {
   let modal = document.getElementById('flow-a-picker-modal');
   if (!modal) {
