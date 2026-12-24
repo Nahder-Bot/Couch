@@ -99,9 +99,10 @@
     })();
 
     function renderInviteForm(invite) {
+      var poster = cleanImageUrl(invite.poster);
       contentEl.innerHTML =
         '<article class="rsvp-event-card">' +
-          (invite.poster ? '<div class="rsvp-event-poster" style="background-image:url(\'' + escapeAttr(invite.poster) + '\')"></div>' : '') +
+          (poster ? '<div class="rsvp-event-poster" style="background-image:url(\'' + escapeAttr(poster) + '\')"></div>' : '') +
           '<h1 class="rsvp-event-title">' + (esc(invite.titleName) || 'Couch night') + '</h1>' +
           '<div class="rsvp-event-meta">' + (esc(invite.startTime) || 'Details inside the invite link.') + '</div>' +
           (invite.hostName ? '<div class="rsvp-event-host"><em>' + esc(invite.hostName) + ' invited you</em></div>' : '') +
@@ -356,6 +357,16 @@
       });
     }
     function escapeAttr(s) { return esc(s); }
+    // Same rule as cleanImageUrl in js/title-fields.js: a web address that cannot end the url('...') early.
+    function cleanImageUrl(url) {
+      var parsed;
+      try { parsed = new URL(String(url || '').trim()); } catch (e) { return ''; }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+      parsed.hash = '';
+      return parsed.href.replace(/[\s'"`()<>\\;]/g, function(c) {
+        return '%' + ('0' + c.charCodeAt(0).toString(16).toUpperCase()).slice(-2);
+      });
+    }
   })();
   </script>
 </body>
