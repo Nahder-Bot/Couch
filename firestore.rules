@@ -544,7 +544,7 @@ service cloud.firestore {
         //
         // Allowlist for SELF-update (no privilege change): name, color, age,
         // avatarUrl, notificationPrefs, lastActiveAt, claimedAt, seenOnboarding,
-        // pushSubscription. Anything else requires owner or parent.
+        // pushSubscription, services, seenTooltips. Anything else requires owner or parent.
         //
         // Owners + parents may write ANYTHING including the privilege fields —
         // that's how the bracket selector in Family tab (js/app.js setMemberBracket)
@@ -561,7 +561,7 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
               ['name','color','age','avatarUrl','notificationPrefs','lastActiveAt',
                'claimedAt','seenOnboarding','pushSubscription','pushSubscriptions',
-               'fcmTokens','trakt','tracksWith']
+               'fcmTokens','trakt','tracksWith','services','seenTooltips']
             )
           )
           // Branch 2 — Owner of family (highest authority)
