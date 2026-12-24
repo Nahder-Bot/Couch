@@ -9756,8 +9756,9 @@ function getCurrentMatches() {
     ? state.couchMemberIds
     : state.selectedMembers;
   return state.titles.filter(t => {
-    // A child's request carries their yes vote from the start, so it must wait for a parent here too.
-    if (t.approvalStatus === 'pending' || t.approvalStatus === 'declined') return false;
+    // A child's request carries their yes vote from the start, so it must wait for a parent here too,
+    // and stay hidden if a parent then marks it adults-only.
+    if (t.approvalStatus === 'pending' || t.approvalStatus === 'declined' || isHiddenByScope(t)) return false;
     if (isWatchedByCouch(t, couch)) return false;
     if (!state.selectedMembers.every(mid => (t.votes||{})[mid] === 'yes')) return false;
     if (!titleMatchesProviders(t)) return false;
