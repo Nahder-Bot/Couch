@@ -51,7 +51,7 @@ async function run() {
   const appSource = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const matchesSource = (appSource.match(/^function getCurrentMatches\(\) \{\n[\s\S]*?^\}/m) || [''])[0];
   const yes = { votes: { m_kid: 'yes' } };
-  const offered = new Function('state', 'isWatchedByCouch', 'titleMatchesProviders', 'tierFor', 'ageToMaxTier', 'getEffectiveTierCap', 'isHiddenByScope',
+  const offered = new Function('state', 'isWatchedByCouch', 'titleMatchesProviders', 'tierFor', 'ageToMaxTier', 'getEffectiveTierCap', 'isHiddenByScope', 'isVetoed',
     `${matchesSource}; return getCurrentMatches();`)(
     {
       selectedMembers: ['m_kid'], couchMemberIds: ['m_kid'], members: [{ id: 'm_kid', age: 8 }], kidModeOverrides: new Set(),
@@ -60,12 +60,13 @@ async function run() {
         { id: 'refused', approvalStatus: 'declined', ...yes },
         { id: 'approved', approvalStatus: 'approved', ...yes },
         { id: 'adults', approvalStatus: 'approved', scope: 'adults', ...yes },
-        { id: 'plain', ...yes }
+        { id: 'plain', ...yes },
+        { id: 'vetoed', ...yes }
       ]
     },
-    () => false, () => true, () => null, () => 2, () => null, t => t.scope === 'adults'
+    () => false, () => true, () => null, () => 2, () => null, t => t.scope === 'adults', id => id === 'vetoed'
   ).map(t => t.id).join(',');
-  ok('Spin only offers titles a parent has approved', offered === 'approved,plain', offered);
+  ok('Spin only offers titles a parent has approved and nobody passed on tonight', offered === 'approved,plain', offered);
 
   // 2. Dealing hands & cycling without duplicates
   const d1 = mod.dealRunoffHand(pool, new Set(), 3);

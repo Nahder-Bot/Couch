@@ -1699,6 +1699,41 @@ async function run() {
         isParent: true
       }));
     });
+    await it('#self-01 non-parent member saves their own streaming services -> ALLOWED', async () => {
+      await assertSucceeds(member.doc('families/fam1/members/m_UID_MEMBER').update({ services: ['Netflix', 'Hulu'] }));
+    });
+    await it('#self-02 non-parent member marks a tooltip as seen -> ALLOWED', async () => {
+      await assertSucceeds(member.doc('families/fam1/members/m_UID_MEMBER').update({ 'seenTooltips.tip1': true }));
+    });
+    await it('#self-03 the same fields on somebody else -> DENIED', async () => {
+      await assertFails(member.doc('families/fam1/members/m_UID_OWNER').update({ services: ['Netflix'] }));
+      await assertFails(member.doc('families/fam1/members/m_UID_OWNER').update({ 'seenTooltips.tip1': true }));
+    });
+    await it('#self-04 services cannot carry an age-limit or parent change along -> DENIED', async () => {
+      for (const extra of [{ maxTier: 5 }, { bracket: 'adult' }, { isAdult: true }, { isKid: false }, { isParent: true }]) {
+        await assertFails(member.doc('families/fam1/members/m_UID_MEMBER').update({ services: ['Netflix'], ...extra }));
+      }
+    });
+  });
+
+  await describe('First veto of the evening', async () => {
+    const evening = 'families/fam1/sessions/2099-01-01';
+    const who = { actingUid: UID_MEMBER, memberId: 'm_UID_MEMBER', memberName: 'Member' };
+    const veto = (db, id, attr) => db.doc(evening).set(
+      { vetoes: { [id]: { ...attr, at: 1 } }, ...attr },
+      { mergeFields: ['vetoes.' + id, ...Object.keys(attr)] }
+    );
+    await it('#veto-01 a member can veto before the evening record exists, then a second title -> ALLOWED', async () => {
+      await assertSucceeds(veto(member, 'tmdb_1', who));
+      await assertSucceeds(member.doc(evening).update({ 'vetoes.tmdb_1.historyDocId': 'h1', ...who }));
+      await assertSucceeds(veto(member, 'tmdb_2', who));
+      const saved = (await member.doc(evening).get()).data();
+      if (Object.keys(saved.vetoes).sort().join() !== 'tmdb_1,tmdb_2') throw new Error('lost a veto: ' + JSON.stringify(saved));
+    });
+    await it('#veto-02 a stranger, or a member posing as someone else -> DENIED', async () => {
+      await assertFails(veto(stranger, 'tmdb_3', { ...who, actingUid: UID_STRANGER }));
+      await assertFails(veto(member, 'tmdb_3', { ...who, actingUid: UID_OWNER }));
+    });
   });
 
   await describe('Family watch-night planner changeProposals & parent edit rules', async () => {

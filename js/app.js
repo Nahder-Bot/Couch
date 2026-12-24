@@ -9759,6 +9759,8 @@ function getCurrentMatches() {
     // A child's request carries their yes vote from the start, so it must wait for a parent here too,
     // and stay hidden if a parent then marks it adults-only.
     if (t.approvalStatus === 'pending' || t.approvalStatus === 'declined' || isHiddenByScope(t)) return false;
+    // Someone passed on it tonight. Without this, the re-spin after a veto could land on the same title.
+    if (isVetoed(t.id)) return false;
     if (isWatchedByCouch(t, couch)) return false;
     if (!state.selectedMembers.every(mid => (t.votes||{})[mid] === 'yes')) return false;
     if (!titleMatchesProviders(t)) return false;
@@ -11821,7 +11823,11 @@ window.submitVeto = async function() {
     // Pitfall 6: dotted field path — safe against concurrent vetoes on sibling titles.
     // attr also spread at top level so Firestore rules (which check request.resource.data.actingUid)
     // see attribution on the session doc write itself.
-    await updateDoc(sessionRef(), { ['vetoes.' + vetoTitleId]: baseEntry, ...attr });
+    // setDoc + mergeFields, not updateDoc: tonight's session doc doesn't exist until its first write,
+    // and this may be it. Only the listed fields are touched; this title's entry is replaced whole.
+    const tonightRef = sessionRef();
+    await setDoc(tonightRef, { vetoes: { [vetoTitleId]: baseEntry }, ...attr },
+      { mergeFields: ['vetoes.' + vetoTitleId, ...Object.keys(attr)] });
     // VETO-05: history doc survives midnight session rollover
     const histRef = await addDoc(vetoHistoryRef(), {
       ...baseEntry,
@@ -11833,7 +11839,7 @@ window.submitVeto = async function() {
     state.session = state.session || { vetoes: {} };
     state.session.vetoes = { ...(state.session.vetoes || {}), [vetoTitleId]: { ...baseEntry, historyDocId: histRef.id } };
     // Persist the historyDocId back into the session doc so unveto() can find it after page reload
-    await updateDoc(sessionRef(), { ['vetoes.' + vetoTitleId + '.historyDocId']: histRef.id, ...attr });
+    await updateDoc(tonightRef, { ['vetoes.' + vetoTitleId + '.historyDocId']: histRef.id, ...attr });
     logActivity('vetoed', { titleName });
     const wasFromSpin = vetoFromSpinResult;
     closeVetoModal();
@@ -17152,9 +17158,9 @@ window.replayOnboarding = function() {
 // instead of a top-level boolean, and fired at moment-of-encounter (in render
 // handlers) not at boot.
 //
-// firestore.rules audit (Plan 14-09 Task 2 §5): the members/{memberId} update
-// branch (deploy-mirror firestore.rules:192-202) is permissive — any field write by
-// self/owner/parent passes. seenTooltips.{primId} writes go through unchanged.
+// firestore.rules only lets a non-parent change listed fields on their own member doc.
+// seenTooltips is on that list; the writeAttribution() fields are not, so they stay off
+// this write. (Calling it here would also use up a pending "acting as" choice.)
 async function maybeShowTooltip(primId, targetEl, message, opts) {
   if (!state.me || !targetEl) return;
   if (state.me.type === 'guest') return; // guests skip — no Firestore write
@@ -17164,8 +17170,7 @@ async function maybeShowTooltip(primId, targetEl, message, opts) {
   showTooltipAt(targetEl, message, opts);
   try {
     await updateDoc(doc(membersRef(), state.me.id), {
-      [`seenTooltips.${primId}`]: true,
-      ...writeAttribution()
+      [`seenTooltips.${primId}`]: true
     });
   } catch (e) {
     console.error('[tooltip] flag write failed', e);
