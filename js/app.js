@@ -47,7 +47,7 @@ import {
   getRemainingCandidates
 } from './runoff.js';
 import { makeHouseholdCode } from './household-code.js';
-import { cleanTitle, cleanTitleHolder } from './title-fields.js';
+import { cleanTitle, cleanTitleHolder, cleanMember, cleanRecord } from './title-fields.js';
 async function fetchTmdbExtras(mediaType, tmdbId) {
   const out = { trailerKey: null, rating: null, providers: [], rentProviders: [], buyProviders: [], providersChecked: true, providersSchemaVersion: 3, runtime: null };
   try {
@@ -2765,7 +2765,7 @@ function renderIntentCard(intent) {
   const eligibleCount = (state.members || []).filter(m => !m.temporary || (m.expiresAt || 0) > Date.now()).length;
   const myRsvp = state.me && rsvps[state.me.id] ? rsvps[state.me.id].value : null;
   const myRsvpBadge = myRsvp
-    ? `<span class="intent-my-rsvp intent-my-${myRsvp}">You: ${myRsvp}</span>`
+    ? `<span class="intent-my-rsvp intent-my-${escapeHtml(myRsvp)}">You: ${escapeHtml(myRsvp)}</span>`
     : `<span class="intent-my-rsvp intent-my-pending">Tap to RSVP</span>`;
   const poster = intent.titlePoster
     ? `<div class="intent-card-poster" style="background-image:url('${intent.titlePoster}')"></div>`
@@ -2795,8 +2795,8 @@ window.openIntentRsvpModal = function(intentId) {
   const rows = Object.entries(rsvps).map(([mid, r]) => {
     const member = state.members.find(m => m.id === mid);
     const name = (member && member.name) || r.memberName || 'Member';
-    const badgeClass = `intent-rsvp-badge intent-rsvp-${r.value}`;
-    return `<div class="intent-rsvp-row"><span>${escapeHtml(name)}</span><span class="${badgeClass}">${r.value}</span></div>`;
+    const badgeClass = `intent-rsvp-badge intent-rsvp-${escapeHtml(r.value)}`;
+    return `<div class="intent-rsvp-row"><span>${escapeHtml(name)}</span><span class="${badgeClass}">${escapeHtml(r.value)}</span></div>`;
   }).join('');
   const isPoll = intent.type === 'watch_this_title';
   const proposedLine = intent.type === 'tonight_at_time' && intent.proposedStartAt
@@ -4585,7 +4585,7 @@ async function continueToNameScreen() {
   if (ageEl) ageEl.style.display = modeAllowsAgeTiers() ? '' : 'none';
   try {
     const snap = await getDocs(membersRef());
-    const existingRaw = snap.docs.map(d => d.data());
+    const existingRaw = snap.docs.map(d => cleanMember(d.data(), d.id)).filter(Boolean);
     const now = Date.now();
     // D-03: sub-profiles AND active guests show in the name-pick chip list so a kid on
     // a shared tablet or a guest redeeming a link can tap themselves in directly.
@@ -4605,9 +4605,9 @@ async function continueToNameScreen() {
         const badges = [];
         if (m.managedBy) badges.push('<span class="chip-badge badge-kid">kid</span>');
         if (m.temporary) badges.push('<span class="chip-badge badge-guest">guest</span>');
-        const safeName = (m.name || '').replace(/'/g,"\\'");
+        const nameArg = escapeHtml(JSON.stringify(m.name || ''));
         return `
-        <button class="join-chip" onclick="joinAsExisting('${m.id}','${safeName}')">
+        <button class="join-chip" onclick="joinAsExisting('${m.id}',${nameArg})">
           <div class="who-avatar" style="background:${m.color}">${avatarContent(m)}</div><div>${escapeHtml(m.name)} ${badges.join(' ')}</div>
         </button>`;
       }).join('');
@@ -5601,7 +5601,7 @@ function renderPickerRotation() {
     return `<div class="picker-row ${current?'current':''}" onclick="setPickerCurrent('${m.id}')">
       <div class="pr-num">${i+1}</div>
       <div class="pr-avatar" style="background:${m.color}">${avatarContent(m)}</div>
-      <div class="pr-name">${m.name}</div>
+      <div class="pr-name">${escapeHtml(m.name)}</div>
       ${current?'<div class="pr-badge">Up now</div>':''}
     </div>`;
   }).join('');
@@ -5637,11 +5637,11 @@ function renderGroupSwitcher() {
   const modeLabel = {family:'Family', crew:'Crew', duo:'Duo'};
   list.innerHTML = groups.map(g => {
     const active = g.code === state.familyCode;
-    return `<button class="group-switch-item ${active?'active':''}" onclick="${active?'closeGroupSwitcher()':`switchToGroup('${g.code}')`}">
+    return `<button class="group-switch-item ${active?'active':''}" onclick="${active?'closeGroupSwitcher()':`switchToGroup(${escapeHtml(JSON.stringify(g.code))})`}">
       <div class="gsi-icon">${modeIcon[g.mode]||'👥'}</div>
       <div class="gsi-body">
-        <div class="gsi-name">${g.name||g.code}</div>
-        <div class="gsi-meta">${modeLabel[g.mode]||'Group'} · as ${g.myMemberName||'member'}</div>
+        <div class="gsi-name">${escapeHtml(g.name||g.code)}</div>
+        <div class="gsi-meta">${modeLabel[g.mode]||'Group'} · as ${escapeHtml(g.myMemberName||'member')}</div>
       </div>
       ${active?'<div class="gsi-check">●</div>':''}
     </button>`;
@@ -5708,7 +5708,7 @@ function startSync() {
   // the tab. Mirrors the subscribeSession() teardown pattern.
   if (state.unsubMembers) { try { state.unsubMembers(); } catch(e){} state.unsubMembers = null; }
   state.unsubMembers = onSnapshot(membersRef(), s => {
-    state.members = s.docs.map(d => d.data());
+    state.members = s.docs.map(d => cleanMember(d.data(), d.id)).filter(Boolean);
     const dot = document.getElementById('sync-dot');
     dot.classList.add('on');
     dot.textContent = '';
@@ -5862,12 +5862,9 @@ function startSync() {
           where('memberUids', 'array-contains', state.auth.uid)
         ),
         s => {
-          state.series = s.docs.map(d => {
-            const data = d.data() || {};
-            // Carry the doc id explicitly — series payloads stamp createdBy/familyCode but
-            // the doc id (used by pause/resume/cancel/Edit) is only on the snapshot.
-            return { id: d.id, ...data };
-          });
+          // cleanRecord carries the doc id: series payloads stamp createdBy/familyCode but
+          // the doc id (used by pause/resume/cancel/Edit) is only on the snapshot.
+          state.series = s.docs.map(d => cleanRecord(d.data(), d.id)).filter(Boolean);
           try { renderSeriesListCard(); } catch(e) {}
           try { renderFamilyPlannerStrip(); } catch(e) {}
           try { refreshFamilyBellAndPopups({ autoShow: true }); } catch(e) {}
@@ -7346,7 +7343,7 @@ function renderStats() {
   // Per-member rows stay in the "Who's watched what" section
   el.innerHTML = memberStats.map(({m, watched, avg}) => `<div class="stat-row">
     <div class="who-avatar" style="background:${m.color};width:28px;height:28px;font-size:var(--t-meta);border-radius:50%;display:grid;place-items:center;font-weight:700;color:#14110f;">${avatarContent(m)}</div>
-    <div class="name">${m.name}</div>
+    <div class="name">${escapeHtml(m.name)}</div>
     <div class="stat-nums">
       <div class="stat-val"><span class="n">${watched}</span><div class="label">Rated</div></div>
       <div class="stat-val"><span class="n score">${avg}</span><div class="label">Avg</div></div>
@@ -8421,7 +8418,7 @@ window.openCommentsModal = function(titleId) {
   if (unsubComments) unsubComments();
   const q = query(commentsRef(titleId), orderBy('createdAt', 'asc'));
   unsubComments = onSnapshot(q, snap => {
-    const comments = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const comments = snap.docs.map(d => cleanRecord(d.data(), d.id)).filter(Boolean);
     renderComments(comments);
   }, e => {
     document.getElementById('comment-list').innerHTML = '<div class="comment-empty">Could not load comments.</div>';
@@ -8827,7 +8824,7 @@ window.openProfile = function(memberId) {
     <div class="profile-header">
       <button class="detail-close" aria-label="Close profile" onclick="closeProfile()" style="position:absolute;top:12px;right:12px;">✕</button>
       <div class="profile-avatar-lg ${isMe?'editable':''}" style="background:${m.color}" ${isMe?`role="button" tabindex="0" aria-label="Change avatar" onclick="openAvatarPicker()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openAvatarPicker();}"`:''}>${avatarContent(m)}${isMe?'<span class="avatar-edit-hint" aria-hidden="true">✎</span>':''}</div>
-      <div class="profile-name">${m.name}</div>
+      <div class="profile-name">${escapeHtml(m.name)}</div>
       <div class="profile-age">${m.age?`Age ${m.age}`:'Family member'}${isMe?' · You':''}</div>
     </div>
     <div class="profile-body">
@@ -10470,7 +10467,7 @@ function renderNext3(excludeIds) {
       <div class="next3-info">
         <div class="next3-name">${escapeHtml(t.name)}</div>
         <div class="next3-meta">${escapeHtml(t.year||'')} · ${escapeHtml(t.kind||'')}${t.runtime?' · '+t.runtime+'m':''}</div>
-        <div class="next3-queued-by">${who}</div>
+        <div class="next3-queued-by">${escapeHtml(who)}</div>
       </div>
     </div>`;
   }).join('');
@@ -10520,7 +10517,7 @@ function startActivitySync() {
   const q = query(activityRef(), orderBy('ts', 'desc'));
   unsubActivity = onSnapshot(q, snap => {
     const cutoff = Date.now() - 7*24*60*60*1000;
-    recentActivity = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.ts > cutoff).slice(0, 15);
+    recentActivity = snap.docs.map(d => cleanRecord(d.data(), d.id)).filter(a => a && a.ts > cutoff).slice(0, 15);
     renderActivity();
   }, (err) => {
     // Null out so the early-return guard in startActivitySync lets it re-subscribe later.
@@ -10586,7 +10583,7 @@ function renderActivity() {
     else text = `<strong>${safeActor}</strong> did something`;
     const replyCount = (a.replies || []).length;
     return `<div class="activity-item" id="act-${a.id || a.ts}" onclick="toggleActivityExpand('${a.ts}')">
-      <div class="activity-avatar" style="background:${color};cursor:pointer;" onclick="event.stopPropagation();openProfile('${a.actorId}')">${initial}</div>
+      <div class="activity-avatar" style="background:${color};cursor:pointer;" onclick="event.stopPropagation();openProfile('${a.actorId}')">${escapeHtml(initial)}</div>
       <div style="flex:1;">
         <div class="activity-text">${text}</div>
         <div class="activity-time">${formatTime(a.ts)}</div>
@@ -13628,7 +13625,7 @@ function renderWatchpartyBanner() {
       : `<div class="wp-banner-title">${escapeHtml(wp.titleName)}</div>`;
     // Poster column — for sports, use the league emoji in a circle instead of a poster
     const posterHtml = isSport
-      ? `<div class="wp-banner-poster" style="display:grid;place-items:center;font-size:26px;background:linear-gradient(135deg,rgba(232,160,74,0.15),rgba(197,79,99,0.10));">${wp.sportEvent.leagueEmoji || '🎮'}</div>`
+      ? `<div class="wp-banner-poster" style="display:grid;place-items:center;font-size:26px;background:linear-gradient(135deg,rgba(232,160,74,0.15),rgba(197,79,99,0.10));">${escapeHtml(wp.sportEvent.leagueEmoji || '🎮')}</div>`
       : `<div class="wp-banner-poster" style="background-image:url('${wp.titlePoster||''}')"></div>`;
     // Cancelled state: muted banner, no click-through
     if (wp.status === 'cancelled') {
@@ -13668,7 +13665,7 @@ function renderWatchpartyBanner() {
     }
     const hostLabel = wp.hostId === (state.me && state.me.id) ? 'You' : escapeHtml(wp.hostName);
     const metaLine = isSport
-      ? `${wp.sportEvent.league || 'Game'} · ${participantCount} ${participantCount===1?'person':'people'}`
+      ? `${escapeHtml(wp.sportEvent.league || 'Game')} · ${participantCount} ${participantCount===1?'person':'people'}`
       : `${hostLabel} started it · ${participantCount} ${participantCount===1?'person':'people'}`;
     const actionFn = (joined || optedOut) ? `openWatchpartyLive('${wp.id}')` : `joinWatchparty('${wp.id}')`;
     const imminent = preStart && (wp.startAt - now) <= 2 * 60 * 1000;
@@ -13965,7 +13962,7 @@ function renderWatchpartyLive() {
     : `<div class="wp-live-titlename">${escapeHtml(wp.titleName)}</div>`;
   // Poster column — emoji bubble for sports, regular poster otherwise
   const livePosterHtml = isSport
-    ? `<div class="wp-live-poster" style="display:grid;place-items:center;font-size:32px;background:linear-gradient(135deg,rgba(232,160,74,0.15),rgba(197,79,99,0.10));">${wp.sportEvent.leagueEmoji || '🎮'}</div>`
+    ? `<div class="wp-live-poster" style="display:grid;place-items:center;font-size:32px;background:linear-gradient(135deg,rgba(232,160,74,0.15),rgba(197,79,99,0.10));">${escapeHtml(wp.sportEvent.leagueEmoji || '🎮')}</div>`
     : `<div class="wp-live-poster" style="background-image:url('${wp.titlePoster||''}')"></div>`;
   // If cancelled, show a dedicated end state
   if (wp.status === 'cancelled') {
@@ -14282,7 +14279,7 @@ function renderCatchupCard(wp, mine) {
     const emoji = r.kind === 'emoji' ? (r.emoji || '') : '';
     return `<div class="wp-catchup-rail-item" title="${escapeHtml(r.memberName || '')}">
       <div class="wp-catchup-rail-av" style="background:${color};">${escapeHtml(initial)}</div>
-      <div class="wp-catchup-rail-emoji">${emoji || '💬'}</div>
+      <div class="wp-catchup-rail-emoji">${escapeHtml(emoji || '💬')}</div>
     </div>`;
   }).join('');
   return `<div class="wp-catchup-card">
@@ -14513,7 +14510,7 @@ function renderReaction(r, mode) {
     ? new Date(r.at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})
     : formatElapsed(r.elapsedMs || 0);
   const content = r.kind === 'emoji'
-    ? `<div class="wp-reaction-emoji">${r.emoji || ''}</div>`
+    ? `<div class="wp-reaction-emoji">${escapeHtml(r.emoji || '')}</div>`
     : `<div>${escapeHtml(r.text || '')}</div>`;
   return `<div class="wp-reaction-row">
     <div class="wp-reaction-avatar" style="background:${color};" aria-hidden="true">${escapeHtml(initial)}</div>
@@ -15698,7 +15695,7 @@ function renderYearInReview(stats) {
         <span class="yir-stat-value">${formatHours(p.runtimeMin)}</span>
         <span class="yir-stat-sub">${p.runtimeMin >= 60*24 ? 'A whole chunk of your life. Worth it.' : 'Early days. Plenty of year left.'}</span>
       </div>
-      ${p.topGenre ? `<div class="yir-stat"><span class="yir-stat-label">Top genre</span><span class="yir-stat-value small">${p.topGenre.name}</span><span class="yir-stat-sub">${p.topGenre.count} ${p.topGenre.count===1?'watch':'watches'}</span></div>` : ''}
+      ${p.topGenre ? `<div class="yir-stat"><span class="yir-stat-label">Top genre</span><span class="yir-stat-value small">${escapeHtml(p.topGenre.name)}</span><span class="yir-stat-sub">${p.topGenre.count} ${p.topGenre.count===1?'watch':'watches'}</span></div>` : ''}
       ${p.topMonth ? `<div class="yir-stat"><span class="yir-stat-label">Busiest month</span><span class="yir-stat-value small">${p.topMonth.name}</span><span class="yir-stat-sub">${p.topMonth.count} ${p.topMonth.count===1?'watch':'watches'}</span></div>` : ''}
       ${p.avgStar > 0 ? `<div class="yir-stat"><span class="yir-stat-label">Average rating</span><span class="yir-stat-value small">${formatScore(p.avgStar)}/10</span><span class="yir-stat-sub">${p.avgStar >= 8 ? 'Generous grader' : p.avgStar >= 6 ? 'Balanced' : 'Tough critic'}</span></div>` : ''}
       ${p.longestMovie ? `<div class="yir-stat"><span class="yir-stat-label">Longest sit</span><span class="yir-stat-value small">${p.longestMovie.runtime}m</span><span class="yir-stat-sub">${escapeHtml(p.longestMovie.name)}</span></div>` : ''}
@@ -19344,7 +19341,7 @@ function renderDiaryCowatchers() {
   if (!diaryCowatchers.length) { wrap.style.display = 'none'; return; }
   wrap.style.display = 'block';
   chips.innerHTML = diaryCowatchers.map(c =>
-    `<span class="who-chip me" style="cursor:default;"><div class="who-avatar" style="background:${memberColor(c.id)}">${(c.name||'?')[0]}</div><div class="who-name">${c.name}</div></span>`
+    `<span class="who-chip me" style="cursor:default;"><div class="who-avatar" style="background:${memberColor(c.id)}">${escapeHtml((c.name||'?')[0])}</div><div class="who-name">${escapeHtml(c.name)}</div></span>`
   ).join('');
 }
 
@@ -19464,7 +19461,7 @@ let currentListId = null;
 function startListsSync() {
   if (unsubLists) return;
   unsubLists = onSnapshot(listsRef(), snap => {
-    allLists = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    allLists = snap.docs.map(d => cleanRecord(d.data(), d.id)).filter(Boolean);
     renderLists();
   }, (err) => {
     // Null out so the early-return guard above lets startListsSync re-subscribe later.
