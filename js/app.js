@@ -47,6 +47,7 @@ import {
   getRemainingCandidates
 } from './runoff.js';
 import { makeHouseholdCode } from './household-code.js';
+import { cleanTitle, cleanTitleHolder } from './title-fields.js';
 async function fetchTmdbExtras(mediaType, tmdbId) {
   const out = { trailerKey: null, rating: null, providers: [], rentProviders: [], buyProviders: [], providersChecked: true, providersSchemaVersion: 3, runtime: null };
   try {
@@ -5723,7 +5724,7 @@ function startSync() {
   });
   if (state.unsubTitles) { try { state.unsubTitles(); } catch(e){} state.unsubTitles = null; }
   state.unsubTitles = onSnapshot(titlesRef(), s => {
-    state.titles = s.docs.map(d => d.data());
+    state.titles = s.docs.map(d => cleanTitle(d.data(), d.id)).filter(Boolean);
     renderAll();
     // Nudge migration to run again whenever titles update, in case the first run
     // raced the initial snapshot and found an empty list. autoBackfillRunning gates re-entry.
@@ -5775,7 +5776,7 @@ function startSync() {
   // can land before 08-02's renderIntentsStrip + 08-03's maybeEvaluateIntentMatches exist.
   if (state.unsubIntents) { try { state.unsubIntents(); } catch(e){} state.unsubIntents = null; }
   state.unsubIntents = onSnapshot(intentsRef(), s => {
-    state.intents = s.docs.map(d => d.data());
+    state.intents = s.docs.map(d => cleanTitleHolder(d.data(), d.id)).filter(Boolean);
     if (typeof renderIntentsStrip === 'function') renderIntentsStrip();
     if (typeof maybeEvaluateIntentMatches === 'function') maybeEvaluateIntentMatches(state.intents);
     // 14-08 — re-render any open Flow B screens (status / response) on every snapshot
@@ -5804,7 +5805,7 @@ function startSync() {
       where('memberUids', 'array-contains', state.auth.uid)
     ),
     s => {
-      state.watchparties = s.docs.map(d => d.data());
+      state.watchparties = s.docs.map(d => cleanTitleHolder(d.data(), d.id)).filter(Boolean);
       // Auto-archive any that have passed the 25h window and aren't already archived/cancelled
       const now = Date.now();
       state.watchparties.forEach(wp => {
@@ -7133,8 +7134,8 @@ function renderFullQueue(el, presetList) {
       <div class="full-queue-rank" onclick="jumpQueueRank('${t.id}', ${i+1}, ${myQueue.length})">${i+1}</div>
       <div class="full-queue-poster" style="background-image:url('${t.poster||''}')" onclick="openDetailModal('${t.id}')"></div>
       <div class="full-queue-info" onclick="openDetailModal('${t.id}')">
-        <div class="full-queue-name">${t.name}${groupPill}</div>
-        <div class="full-queue-meta">${t.year||''} · ${t.kind||''}${t.runtime?' · '+t.runtime+'m':''}</div>
+        <div class="full-queue-name">${escapeHtml(t.name)}${groupPill}</div>
+        <div class="full-queue-meta">${escapeHtml(t.year||'')} · ${escapeHtml(t.kind||'')}${t.runtime?' · '+t.runtime+'m':''}</div>
       </div>
       <div class="full-queue-handle" title="Drag to reorder">☰</div>
       <button class="full-queue-remove" aria-label="Remove from queue" onclick="applyVote('${t.id}', state.me?.id, 'yes')" title="Remove">✕</button>
@@ -8669,7 +8670,7 @@ function renderSwipeCard() {
   actions.style.display = 'flex';
   const t = swipeQueue[swipeIndex];
   const tier = tierFor(t.rating);
-  const ratingPill = t.rating ? `<span class="rating-pill ${tier?'tier'+tier:''}">${t.rating}</span>` : '';
+  const ratingPill = t.rating ? `<span class="rating-pill ${tier?'tier'+tier:''}">${escapeHtml(t.rating)}</span>` : '';
   stage.innerHTML = `<div class="swipe-card" id="swipe-card">
     <div class="poster-big" style="background-image:url('${t.poster||''}')" aria-hidden="true"></div>
     <div class="info">
@@ -10467,8 +10468,8 @@ function renderNext3(excludeIds) {
       <div class="next3-rank">${i+1}</div>
       <div class="next3-poster" style="background-image:url('${t.poster||''}')"></div>
       <div class="next3-info">
-        <div class="next3-name">${t.name}</div>
-        <div class="next3-meta">${t.year||''} · ${t.kind||''}${t.runtime?' · '+t.runtime+'m':''}</div>
+        <div class="next3-name">${escapeHtml(t.name)}</div>
+        <div class="next3-meta">${escapeHtml(t.year||'')} · ${escapeHtml(t.kind||'')}${t.runtime?' · '+t.runtime+'m':''}</div>
         <div class="next3-queued-by">${who}</div>
       </div>
     </div>`;
@@ -19299,7 +19300,7 @@ window.openActionSheet = function(titleId, e) {
       items.push(`<button class="action-sheet-item" onclick="closeActionSheet();openVetoModal('${titleId}')"><span class="icon">🚫</span>Not tonight</button>`);
     }
   }
-  if (t.trailerKey) items.push(`<a class="action-sheet-item" href="https://www.youtube.com/watch?v=${t.trailerKey}" target="_blank" rel="noopener" onclick="closeActionSheet()" style="text-decoration:none;"><span class="icon">▶</span>Watch trailer</a>`);
+  if (t.trailerKey) items.push(`<a class="action-sheet-item" href="https://www.youtube.com/watch?v=${encodeURIComponent(t.trailerKey)}" target="_blank" rel="noopener" onclick="closeActionSheet()" style="text-decoration:none;"><span class="icon">▶</span>Watch trailer</a>`);
   items.push(`<button class="action-sheet-item" onclick="closeActionSheet();openCommentsModal('${titleId}')"><span class="icon">💬</span>Comments${commentCount>0?` (${commentCount})`:''}</button>`);
   if (state.me) items.push(`<button class="action-sheet-item" onclick="closeActionSheet();addToList('${titleId}')"><span class="icon">📋</span>Add to list</button>`);
   items.push(`<button class="action-sheet-item" onclick="closeActionSheet();openShareTitle('${titleId}')"><span class="icon">📤</span>Share</button>`);
@@ -19307,7 +19308,7 @@ window.openActionSheet = function(titleId, e) {
   items.push(`<button class="action-sheet-item" onclick="closeActionSheet();toggleWatched('${titleId}')"><span class="icon">${t.watched?'↩':'✓'}</span>${t.watched?'Mark unwatched':'Mark watched'}</button>`);
   items.push(`<button class="action-sheet-item" onclick="closeActionSheet();openEditTitle('${titleId}')"><span class="icon">✎</span>Edit details</button>`);
   items.push(`<button class="action-sheet-item danger" onclick="closeActionSheet();removeTitle('${titleId}')"><span class="icon">✕</span>Remove from library</button>`);
-  content.innerHTML = `<button type="button" class="modal-x-btn" data-action="close" aria-label="Close" onclick="closeActionSheet()"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5l-10 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><div class="action-sheet-title">${t.name}</div>${items.join('')}`;
+  content.innerHTML = `<button type="button" class="modal-x-btn" data-action="close" aria-label="Close" onclick="closeActionSheet()"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5l-10 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><div class="action-sheet-title">${escapeHtml(t.name)}</div>${items.join('')}`;
   document.getElementById('action-sheet-bg').classList.add('on');
 };
 window.closeActionSheet = function() {
