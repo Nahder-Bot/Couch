@@ -18,6 +18,10 @@ const {
   assertFails,
 } = require('@firebase/rules-unit-testing');
 
+const firebaseModule = require('firebase/compat/app');
+require('firebase/compat/firestore');
+const firebase = firebaseModule.default || firebaseModule;
+
 const PROJECT_ID = 'queuenight-84044';
 const RULES_FILE = path.resolve(__dirname, '..', 'firestore.rules');
 
@@ -1714,6 +1718,17 @@ async function run() {
         await assertFails(member.doc('families/fam1/members/m_UID_MEMBER').update({ services: ['Netflix'], ...extra }));
       }
     });
+    const profile = [{ avatar: '🦊' }, { favoriteGenres: ['Drama'] }, { bio: 'Hello' }];
+    await it('#self-05 non-parent member saves their own avatar, favourite genres and bio -> ALLOWED', async () => {
+      for (const p of profile) await assertSucceeds(member.doc('families/fam1/members/m_UID_MEMBER').update(p));
+    });
+    await it('#self-06 the same on somebody else, or carrying an age-limit or parent change -> DENIED', async () => {
+      for (const p of profile) {
+        await assertFails(member.doc('families/fam1/members/m_UID_OWNER').update(p));
+        await assertFails(member.doc('families/fam1/members/m_UID_MEMBER').update({ ...p, maxTier: 5 }));
+        await assertFails(member.doc('families/fam1/members/m_UID_MEMBER').update({ ...p, isParent: true }));
+      }
+    });
   });
 
   await describe('First veto of the evening', async () => {
@@ -1733,6 +1748,26 @@ async function run() {
     await it('#veto-02 a stranger, or a member posing as someone else -> DENIED', async () => {
       await assertFails(veto(stranger, 'tmdb_3', { ...who, actingUid: UID_STRANGER }));
       await assertFails(veto(member, 'tmdb_3', { ...who, actingUid: UID_OWNER }));
+    });
+  });
+
+  await describe('After a parent acts for a child', async () => {
+    const asChild = { actingUid: UID_OWNER, memberId: 'm_kid_sub', managedMemberId: 'm_kid_sub', memberName: 'Kid' };
+    const asMember = { actingUid: UID_MEMBER, memberId: 'm_UID_MEMBER', memberName: 'Member' };
+    // What the app sends (js/acting-for.js): any save as yourself also removes the child's mark.
+    const clearing = { ...asMember, managedMemberId: firebase.firestore.FieldValue.delete() };
+    await it('#acting-01 other members can still save to the evening, a title and a list -> ALLOWED', async () => {
+      for (const p of ['sessions/2099-04-04', 'titles/t_acting', 'lists/l_acting']) {
+        const at = 'families/fam1/' + p;
+        await assertSucceeds(owner.doc(at).set({ name: 'x', actingUid: UID_OWNER, memberId: 'm_UID_OWNER' }));
+        await assertSucceeds(owner.doc(at).update({ a: 1, ...asChild }));
+        await assertSucceeds(member.doc(at).update({ b: 1, ...clearing }));
+        await assertSucceeds(member.doc(at).update({ b: 2, ...clearing }));
+        if ('managedMemberId' in (await member.doc(at).get()).data()) throw new Error('the mark stayed on ' + p);
+      }
+    });
+    await it('#acting-02 a member still cannot act for a child they do not look after -> DENIED', async () => {
+      await assertFails(member.doc('families/fam1/titles/t_acting').update({ c: 1, ...asMember, managedMemberId: 'm_kid_sub' }));
     });
   });
 
